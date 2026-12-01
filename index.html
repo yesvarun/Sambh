@@ -278,11 +278,13 @@ iframe.kosh{flex:1;width:100%;border:1px solid var(--line);border-radius:14px;ba
 
 <script>
 'use strict';
-const VERSION='1.3.0';
-const READABILITY='https://cdn.jsdelivr.net/npm/@mozilla/readability@0.5.0/Readability.js';
-const PDFJS='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
-const PDFJS_WORKER='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-const JSZIP='https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
+const VERSION='1.4.0';
+// Inside the Android app everything (libraries, Kosh) is bundled and served locally
+const APP=location.hostname==='appassets.androidplatform.net';
+const READABILITY=APP?'lib/Readability.js':'https://cdn.jsdelivr.net/npm/@mozilla/readability@0.5.0/Readability.js';
+const PDFJS=APP?'lib/pdf.min.js':'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+const PDFJS_WORKER=APP?new URL('lib/pdf.worker.min.js',location.href).href:'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+const JSZIP=APP?'lib/jszip.min.js':'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
 
 /* ---------- helpers ---------- */
 const $=(s,r=document)=>r.querySelector(s);
@@ -536,7 +538,9 @@ function proxies(){const p=[u=>u];
   if(S.proxy)p.push(u=>S.proxy.includes('{url}')?S.proxy.replace('{url}',encodeURIComponent(u)):S.proxy+encodeURIComponent(u));
   p.push(u=>'https://api.allorigins.win/raw?url='+encodeURIComponent(u),u=>'https://api.codetabs.com/v1/proxy/?quest='+encodeURIComponent(u),u=>'https://corsproxy.io/?url='+encodeURIComponent(u));
   return p}
+async function nativeText(url){if(!window.__nativeFetch)return null;const r=await window.__nativeFetch(url);if(r&&r.status>=200&&r.status<400&&r.text&&r.text.length>60)return r;throw new Error('HTTP '+(r&&r.status))}
 async function fetchText(url){let last;
+  if(window.__nativeFetch){try{const r=await nativeText(url);if(r)return r.text}catch(e){last=e}}
   for(const p of proxies()){try{const r=await fetchT(p(url),{},20000);if(!r.ok){last=new Error('HTTP '+r.status);continue}const t=await r.text();if(t&&t.length>60)return t;last=new Error('Empty response')}catch(e){last=e}}
   throw last||new Error('Could not fetch')}
 /* ---------- clean-up: keep only the article ---------- */
@@ -589,6 +593,7 @@ function pickTarget(html,base){const doc=new DOMParser().parseFromString(html,'t
 async function resolveUrl(url){
   url=unwrapParam(url);let h='';try{h=new URL(url).hostname}catch{return url}
   if(!WRAP_HOST.test(h)&&!GOOGLE_HOST.test(h))return url;
+  if(window.__nativeFetch){try{const r=await nativeText(url);const fu=unwrapParam(r.url||'');if(fu&&!GOOGLE_HOST.test(host(fu))&&!WRAP_HOST.test(host(fu)))return fu;const t=pickTarget(r.text,r.url||url);if(t)return t}catch{}}
   try{const r=await fetchT('https://r.jina.ai/'+url,{headers:jinaHeaders({'X-Return-Format':'html'})},30000);if(r.ok){const j=await r.json();const d=j.data||{};
     const fu=unwrapParam(d.url||'');if(fu&&!GOOGLE_HOST.test(host(fu))&&!WRAP_HOST.test(host(fu)))return fu;
     const t=pickTarget(d.html||d.content||'',d.url||url);if(t)return t}}catch{}
@@ -612,7 +617,8 @@ async function fetchArticle(url){
   const consider=x=>{if(x&&len(x)>len(best))best=x};
   // 1) full page HTML (Jina renders JS pages; else direct/proxy) → Readability
   let page=null;
-  try{const r=await fetchT('https://r.jina.ai/'+url,{headers:jinaHeaders({'X-Return-Format':'html'})},45000);
+  if(window.__nativeFetch){try{const r=await nativeText(url);const pg={html:r.text,url:r.url||url};const x=await readable(pg.html,pg.url);if(x&&len(x)>=600)return tidyX(x);consider(x);page=pg}catch(e){errs.push(e.message)}}
+  if(!page||len(best)<600)try{const r=await fetchT('https://r.jina.ai/'+url,{headers:jinaHeaders({'X-Return-Format':'html'})},45000);
     if(r.status===429)errs.push('reader rate limit — add a Jina key in Settings');
     if(r.ok){const j=await r.json();const d=j.data||{};const h=d.html||d.content||'';if(/<\w/.test(h)&&h.length>500)page={html:h,url:d.url||url}}}catch(e){errs.push(e.message)}
   if(!page){try{page={html:await fetchText(url),url}}catch(e){errs.push(e.message)}}
@@ -1171,7 +1177,7 @@ async function selAction(a){const r=selRange;if(!r)return;
   const h=await createHL(r);if(!h)return;if(a==='note')hlSheet(h,true)}
 
 /* ---------- Kosh dictionary (your Kosh app, embedded) ---------- */
-function koshBase(){let u=(S.koshUrl||'').trim()||'https://yesvarun.github.io/kosh/';if(!/\/$/.test(u)&&!/\.html?$/.test(u))u+='/';return u}
+function koshBase(){let u=(S.koshUrl||'').trim()||(APP?new URL('kosh/',location.href).href:'https://yesvarun.github.io/kosh/');if(!/\/$/.test(u)&&!/\.html?$/.test(u))u+='/';return u}
 // the sentence (or two) around a selection, so Kosh can keep it with the saved word
 function contextFor(range){
   try{const body=$('#body');const sc=range.startContainer;let el=sc.nodeType===1?sc:sc.parentElement;
@@ -1337,6 +1343,13 @@ function wire(){
   if('speechSynthesis' in window)speechSynthesis.onvoiceschanged=()=>{if(VIEW==='set')renderSettings()};
   addEventListener('online',()=>{DOCS.filter(d=>d.status==='error'&&d.url&&!d.hasContent).forEach(d=>enqueue(d.id))});
 }
+let READY=false;const READYQ=[];
+window.sambhShared=function(o){const run=async()=>{try{
+  for(const f of(o.files||[])){try{const r=await fetch(f.url);const b=await r.blob();await importFile(new File([b],f.name||'shared',{type:f.type||b.type}))}catch(e){toast(`${f.name}: ${e.message}`,{ms:6000})}}
+  const t=[o.text,o.subject].filter(Boolean).join(' ');const u=extractUrls(t)[0];
+  if(u)await saveUrl(u,'inbox');else if(!(o.files||[]).length&&t.trim())await createLocalDoc({type:'note',title:(o.subject||t).slice(0,60),html:sanitize(md2html(t),'')});
+  if(CUR)await closeReader();S.libLoc='inbox';saveS();if(VIEW!=='lib')setView('lib');else render()}catch(e){toast(e.message)}};
+  READY?run():READYQ.push(run)};
 (async()=>{
   history.replaceState({layer:0},'');
   wire();applyLook();
@@ -1347,6 +1360,7 @@ function wire(){
   if(!localStorage.getItem('sambh.clean3')){localStorage.setItem('sambh.clean3','1');const hl=new Set(HLS.map(h=>h.docId));
     DOCS.filter(d=>d.type==='article'&&d.url&&d.location!=='feed'&&!hl.has(d.id)).forEach(d=>enqueue(d.id))}
   await handleLaunch();
+  READY=true;READYQ.splice(0).forEach(f=>f());
   if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
   if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
   if(S.autoRefresh&&FEEDS.length&&Date.now()-S.lastFeedRefresh>2*3600e3)setTimeout(()=>refreshFeeds(true),2500);
