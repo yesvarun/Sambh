@@ -278,7 +278,7 @@ iframe.kosh{flex:1;width:100%;border:1px solid var(--line);border-radius:14px;ba
 
 <script>
 'use strict';
-const VERSION='1.2.0';
+const VERSION='1.3.0';
 const READABILITY='https://cdn.jsdelivr.net/npm/@mozilla/readability@0.5.0/Readability.js';
 const PDFJS='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -1144,7 +1144,7 @@ function hlSheet(h,focusNote){
     <div class="row" style="margin-top:10px"><button class="btn" id="hSave">Save</button><button class="btn sec" id="hKosh">${ic('book','sm')} Kosh</button><button class="btn sec" id="hAsk">${ic('spark','sm')} Ask</button><button class="btn sec" id="hCopy">${ic('copy','sm')}</button><span class="grow"></span><button class="btn sec danger" id="hDel">${ic('trash','sm')}</button></div>`,sh=>{
     $('#hCol',sh).onclick=async e=>{const b=e.target.closest('[data-c]');if(!b)return;h.color=b.dataset.c;await DB.put('highlights',h);markNote(h);$$('#hCol .cdot',sh).forEach(x=>x.classList.toggle('on',x===b))};
     $('#hSave',sh).onclick=async()=>{h.note=$('#hNote',sh).value.trim();await DB.put('highlights',h);markNote(h);await closeSheet();toast('Saved')};
-    $('#hAsk',sh).onclick=()=>ghostSheet({text:h.text,hl:h});$('#hKosh',sh).onclick=()=>koshSheet(h.text);
+    $('#hAsk',sh).onclick=()=>ghostSheet({text:h.text,hl:h});$('#hKosh',sh).onclick=()=>koshSheet(h.text,h.text);
     $('#hCopy',sh).onclick=()=>copy(h.text+(h.note?'\n\n'+h.note:''));
     $('#hDel',sh).onclick=async()=>{await deleteHL(h);await closeSheet();toast('Highlight removed',{undo:async()=>{await DB.put('highlights',h);HLS.push(h);if(CUR&&CUR.id===h.docId)paintHL(h)}})};
     if(focusNote)setTimeout(()=>$('#hNote',sh).focus(),280)})}
@@ -1166,16 +1166,29 @@ document.addEventListener('selectionchange',()=>{if(!CUR)return;const sel=getSel
   clearTimeout(selHideT);selHideT=setTimeout(hideSelBar,450)});
 async function selAction(a){const r=selRange;if(!r)return;
   if(a==='copy'){copy(r.toString());return}
-  if(a==='kosh'){const t=r.toString().trim();hideSelBar();try{getSelection().removeAllRanges()}catch{}koshSheet(t);return}
+  if(a==='kosh'){const t=r.toString().trim(),ctx=contextFor(r);hideSelBar();try{getSelection().removeAllRanges()}catch{}koshSheet(t,ctx);return}
   if(a==='ask'){const text=r.toString().trim();hideSelBar();ghostSheet({text,range:r});return}
   const h=await createHL(r);if(!h)return;if(a==='note')hlSheet(h,true)}
 
 /* ---------- Kosh dictionary (your Kosh app, embedded) ---------- */
 function koshBase(){let u=(S.koshUrl||'').trim()||'https://yesvarun.github.io/kosh/';if(!/\/$/.test(u)&&!/\.html?$/.test(u))u+='/';return u}
-function koshSheet(text){
+// the sentence (or two) around a selection, so Kosh can keep it with the saved word
+function contextFor(range){
+  try{const body=$('#body');const sc=range.startContainer;let el=sc.nodeType===1?sc:sc.parentElement;
+    const blk=(el&&el.closest('p,li,blockquote,h1,h2,h3,h4,h5,h6,td,th,dd,dt,figcaption'))||(el&&el.closest('div'))||body;if(!body.contains(blk))return'';
+    const pre=document.createRange();pre.selectNodeContents(blk);pre.setEnd(sc,range.startOffset);
+    const full=blk.textContent.replace(/\s+/g,' ');const a=pre.toString().replace(/\s+/g,' ').length,b=a+range.toString().replace(/\s+/g,' ').length;
+    const ends=[];const re=/[.!?।॥]+["'”’)\]]*\s+/g;let m;while((m=re.exec(full)))ends.push(m.index+m[0].length);
+    let st=0,en=full.length;for(const e of ends){if(e<=a)st=e;else if(e>=b){en=e;break}}
+    let sent=full.slice(st,en).trim();
+    if(sent.length<80){const nx=ends.find(e=>e>en);const pv=[...ends].reverse().find(e=>e<st);if(nx)sent=full.slice(st,nx).trim();else if(pv!==undefined)sent=full.slice(pv,en).trim();else if(st>0)sent=full.slice(0,en).trim()}
+    if(sent.length>500){const w=full.slice(a,b),i=sent.indexOf(w);const c=i<0?0:i;sent=(c>220?'…':'')+sent.slice(Math.max(0,c-220),c+w.length+220).trim()+'…'}
+    return sent}catch{return''}}
+function koshSheet(text,ctx){
   const word=(String(text).replace(/https?:\/\/\S+/g,' ').match(/[A-Za-z\u0900-\u097F\u0A00-\u0A7F'’-]{2,}/)||[''])[0].replace(/[’']s$/,'');
   if(!word)return toast('Select a word first');
-  const base=koshBase(),src=(/\.html?$/.test(base)?base:base+'index.html')+'?text='+encodeURIComponent(word);
+  const d=CUR,base=koshBase();let src=(/\.html?$/.test(base)?base:base+'index.html')+'?text='+encodeURIComponent(word);
+  if(ctx){src+='&context='+encodeURIComponent(ctx.slice(0,600));if(d){src+='&from='+encodeURIComponent((d.title||'').slice(0,160));if(d.url)src+='&fromUrl='+encodeURIComponent(d.url)}}
   openSheet(`<div class="kosh-head"><b>${ic('book')} Kosh</b><span class="muted small">${esc(word)}</span><span class="grow"></span><button class="btn sec" id="kOpen">${ic('ext','sm')} Open Kosh</button></div>
     <iframe id="kFrame" class="kosh" src="${esc(src)}" title="Kosh dictionary" allow="clipboard-write; autoplay"></iframe>`,sh=>{
     sh.classList.add('tall');$('#kOpen',sh).onclick=()=>open(src,'_blank','noopener')})}
