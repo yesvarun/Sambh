@@ -1,5 +1,5 @@
 // Sambh service worker — offline shell, CDN lib cache, Android share target
-const V = 'sambh-v1';
+const V = 'sambh-v2';
 const SHELL = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -63,8 +63,8 @@ self.addEventListener('fetch', e => {
     return;
   }
 
-  // pdf.js / JSZip from cdnjs: cache once, then work offline
-  if (url.hostname === 'cdnjs.cloudflare.com') {
+  // pdf.js / JSZip / Readability from CDNs: cache once, then work offline
+  if (url.hostname === 'cdnjs.cloudflare.com' || url.hostname === 'cdn.jsdelivr.net') {
     e.respondWith(caches.open('sambh-lib').then(async c => {
       const hit = await c.match(req);
       if (hit) return hit;

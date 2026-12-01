@@ -111,6 +111,7 @@ a{color:var(--accent)}
 .endrow{display:flex;gap:10px;justify-content:center;margin:3em 0 1em;flex-wrap:wrap}
 
 .prose{font-family:var(--rfont);font-size:var(--rsize);line-height:var(--rlh);overflow-wrap:break-word}
+.prose.noimg img,.prose.noimg figure{display:none}
 .prose.just p,.prose.just li{text-align:justify;hyphens:auto}
 .prose p{margin:0 0 1em}
 .prose h1,.prose h2,.prose h3,.prose h4,.prose h5,.prose h6{line-height:1.25;margin:1.5em 0 .55em}
@@ -271,7 +272,8 @@ mark.flash{outline:2px solid var(--accent);outline-offset:2px}
 
 <script>
 'use strict';
-const VERSION='1.0.0';
+const VERSION='1.1.0';
+const READABILITY='https://cdn.jsdelivr.net/npm/@mozilla/readability@0.5.0/Readability.js';
 const PDFJS='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 const JSZIP='https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
@@ -326,7 +328,7 @@ ext:'<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v6H4V6h6"/>',download:'<path 
 const ic=(n,c='')=>`<svg class="ic ${c}" viewBox="0 0 24 24" aria-hidden="true">${IC[n]||''}</svg>`;
 
 /* ---------- settings ---------- */
-const DEF={theme:'auto',font:'serif',size:19,lh:1.65,width:680,justify:false,hlColor:'yellow',
+const DEF={theme:'auto',font:'serif',size:19,lh:1.65,width:680,justify:false,noImages:false,hlColor:'yellow',
   aiProvider:'gemini',aiKey:'',aiModel:'',jinaKey:'',proxy:'',ttsRate:1,ttsVoice:'',
   autoRefresh:true,lastFeedRefresh:0,libLoc:'inbox',libType:'all',libSort:'new',feedSel:'all',feedUnseen:true};
 let S={...DEF};try{Object.assign(S,JSON.parse(localStorage.getItem('sambh.s')||'{}'))}catch{}
@@ -340,7 +342,7 @@ function applyLook(){
   de.style.setProperty('--rfont',FONTS[S.font]||FONTS.serif);de.style.setProperty('--rsize',S.size+'px');
   de.style.setProperty('--rlh',S.lh);de.style.setProperty('--rwidth',S.width+'px');
   $('meta[name=theme-color]').content=getComputedStyle(de).getPropertyValue('--bg').trim();
-  $('#body').classList.toggle('just',!!S.justify);
+  $('#body').classList.toggle('just',!!S.justify);$('#body').classList.toggle('noimg',!!S.noImages);
 }
 DARKQ.addEventListener('change',applyLook);
 
@@ -507,7 +509,7 @@ function extract(doc,url){
     site:meta('og:site_name'),published:meta('article:published_time','date','pubdate','datePublished'),excerpt:meta('og:description','description','twitter:description'),url};
   doc.querySelectorAll('script,style,noscript,iframe,form,nav,footer,aside,button,svg,[role=navigation],[role=banner],[role=contentinfo],[role=complementary],[aria-hidden=true],[hidden]').forEach(e=>e.remove());
   doc.querySelectorAll('[class],[id]').forEach(e=>{if(e===doc.body||e===doc.documentElement)return;const s=((typeof e.className==='string'?e.className:'')+' '+e.id).toLowerCase();
-    if(/(comment|share|social|related|promo|advert|\bads?\b|ad-slot|sidebar|newsletter|subscribe|popup|modal|cookie|breadcrumb|recommend|outbrain|taboola|signup|paywall-prompt)/.test(s)&&!/(article|content|body|post|entry|story)/.test(s))e.remove()});
+    if(JUNKCLS.test(s)&&!/(article-?body|post-?body|entry-?content|story-?body|article-?content|main-?content)/.test(s))e.remove()});
   const scores=new Map();
   doc.querySelectorAll('p,pre,blockquote,li').forEach(p=>{const t=p.textContent.trim();if(t.length<40)return;const s=t.length+(t.match(/[,،،।]/g)||[]).length*20;
     const par=p.parentElement;if(!par)return;scores.set(par,(scores.get(par)||0)+s);const gp=par.parentElement;if(gp)scores.set(gp,(scores.get(gp)||0)+s*.5)});
@@ -526,20 +528,92 @@ function proxies(){const p=[u=>u];
 async function fetchText(url){let last;
   for(const p of proxies()){try{const r=await fetchT(p(url),{},20000);if(!r.ok){last=new Error('HTTP '+r.status);continue}const t=await r.text();if(t&&t.length>60)return t;last=new Error('Empty response')}catch(e){last=e}}
   throw last||new Error('Could not fetch')}
+/* ---------- clean-up: keep only the article ---------- */
+const JUNKCLS=/(comment|share|sharing|social|related|promo|advert|\bads?\b|ad-?slot|ad-?unit|ad-?container|dfp|sponsor|sidebar|newsletter|subscribe|popup|modal|cookie|consent|breadcrumb|recommend|outbrain|taboola|signup|paywall|also-?read|read-?more|more-?stories|top-?stories|trending|most-?(read|popular)|tag-?list|\btags\b|widget|toolbar|sticky|follow|app-?download|whatsapp|telegram|author-?bio|byline-?share|next-?article|prev-?article|pagination|footer|header|masthead|navbar|\bnav\b|menu|disclaimer|print-?only|video-?player|livestream|poll|quiz)/;
+const JUNK_START=/^(advertisement|sponsored|promoted|also read|read also|also see|also watch|read more|more from|more on this|related( (articles?|stories|posts|news|coverage|reading|content))?|recommended|you may (also )?like|you might (also )?like|don'?t miss|must read|trending|top stories|latest (news|stories|videos)|most (read|popular|viewed)|subscribe|sign up|sign in|log ?in to|register (now|for)|follow us|follow (the )?[\w ]{1,30} on|share (this|on|via)|click here|tap here|download (the |our )?app|get the (latest|app)|join (our|us)|join the|stay updated|newsletter|leave a (comment|reply)|skip to|story continues|continue reading|listen to (this|the)|scroll to continue|first published|last updated|updated on|published on|tags?:|topics?:|filed under|copyright|all rights reserved|©|photo ?:|image ?:|credit ?:|file photo|representational image|watch( video)?:|also on|catch (all|the latest)|check out (our|the latest)|for more (news|updates)|click to|visit our|to read more|this article (was|is) (first|originally)|disclaimer)/i;
+const JUNK_EXACT=/^(ad|ads|advertisement|email|print|close|menu|search|home|tweet|share|comments?|reply|next|previous|prev|back|top|loading\.*|x|facebook|twitter|linkedin|whatsapp|telegram|reddit|pinterest|copy link|listen|play|pause|\d+ ?min(ute)?s? read|\d+ comments?)\W*$/i;
+const JUNKIMG=/(logo|icon|sprite|avatar|gravatar|pixel|tracking|spacer|blank\.gif|1x1|badge|doubleclick|googlesyndication|adsystem|adserver|placeholder|lazy[-_]?load|loader|spinner|emoji|share[-_]|social|whatsapp|facebook|twitter|subscribe|banner[-_]?ad|\/ads?\/|feeds\.feedburner)/i;
+function linkDensity(el){const t=el.textContent.replace(/\s+/g,' ').trim().length||1;let l=0;el.querySelectorAll('a').forEach(a=>l+=a.textContent.replace(/\s+/g,' ').trim().length);return l/t}
+function tidy(html){
+  const doc=new DOMParser().parseFromString('<body><div id="__r">'+(html||'')+'</div></body>','text/html');const root=doc.getElementById('__r');
+  const txt=e=>e.textContent.replace(/\s+/g,' ').trim();
+  // junk images
+  const seenImg=new Set();
+  for(const im of[...root.querySelectorAll('img')]){const src=im.getAttribute('src')||'',alt=im.getAttribute('alt')||'';
+    if(JUNKIMG.test(src)||/^(logo|icon|avatar|advert)/i.test(alt)||seenImg.has(src)){(im.closest('figure')||im).remove();continue}seenImg.add(src)}
+  // junk text blocks
+  const seenTxt=new Set();
+  for(const e of[...root.querySelectorAll('p,li,h1,h2,h3,h4,h5,h6,div,blockquote,figcaption,span,strong,em,b,dt,dd,small')]){
+    if(!e.isConnected)continue;const t=txt(e);
+    if(!t){if(!e.querySelector('img,br,hr,table'))e.remove();continue}
+    const leaf=!e.querySelector('p,li,div,h1,h2,h3,h4,h5,h6,blockquote,table,ul,ol');if(!leaf)continue;
+    if(JUNK_EXACT.test(t)||(t.length<120&&JUNK_START.test(t))){e.remove();continue}
+    if(t.length<200&&e.querySelector('a')&&linkDensity(e)>.75&&!/^(p|blockquote)$/i.test(e.parentElement&&e.parentElement.tagName||'')){e.remove();continue}
+    if(t.length<160&&e.tagName==='P'&&linkDensity(e)>.85){e.remove();continue}
+    if(t.length>40&&e.tagName!=='SPAN'){const k=t.toLowerCase();if(seenTxt.has(k)){e.remove();continue}seenTxt.add(k)}}
+  // link lists (related stories, nav)
+  for(const l of[...root.querySelectorAll('ul,ol')]){const lis=[...l.children].filter(c=>c.tagName==='LI');if(!lis.length){if(!txt(l))l.remove();continue}
+    const linky=lis.filter(li=>li.querySelector('a')&&linkDensity(li)>.6).length;if(lis.length>=2&&linky/lis.length>=.6)l.remove()}
+  // trim junk from the start and the end
+  const units=()=>[...root.querySelectorAll('p,li,h1,h2,h3,h4,h5,h6,blockquote,pre,table,figure,img,hr,ul,ol')].filter(u=>!u.parentElement.closest('p,li,blockquote,pre,table,figure,ul,ol'));
+  const bad=u=>{if(/^(HR)$/.test(u.tagName))return true;if(/^(IMG|FIGURE|TABLE|PRE)$/.test(u.tagName))return false;const t=txt(u);
+    return !t||linkDensity(u)>=.5||JUNK_START.test(t)||JUNK_EXACT.test(t)||(t.length<60&&!!u.querySelector('a'))||(/^H\d$/.test(u.tagName)&&u===units().slice(-1)[0])};
+  for(let k=0;k<20;k++){const us=units();const u=us[us.length-1];if(u&&bad(u))u.remove();else break}
+  for(let k=0;k<12;k++){const u=units()[0];if(u&&u.tagName!=='IMG'&&u.tagName!=='FIGURE'&&!/^H\d$/.test(u.tagName)&&bad(u))u.remove();else break}
+  // leftovers
+  for(const e of[...root.querySelectorAll('div,span,a,strong,em,b,i,figure,blockquote,section')].reverse())if(!txt(e)&&!e.querySelector('img,br,hr,table'))e.remove();
+  return root.innerHTML}
+const tidyX=x=>{if(x)x.html=tidy(x.html);return x};
+
+/* ---------- link resolution (Google share / redirect links) ---------- */
+const WRAP_HOST=/(^|\.)(share\.google|goo\.gl|g\.co|search\.app|t\.co|lnkd\.in|bit\.ly|tinyurl\.com|ow\.ly|buff\.ly|dlvr\.it|ift\.tt|fb\.me|l\.facebook\.com|out\.reddit\.com)$/i;
+const GOOGLE_HOST=/(^|\.)(google\.[a-z.]+|googleusercontent\.com|gstatic\.com|share\.google|search\.app|g\.co|goo\.gl|youtube\.com\/redirect)$/i;
+function unwrapParam(u){try{const x=new URL(u);if(/google\.|facebook\.com|reddit\.com|youtube\.com/.test(x.hostname)){for(const k of['url','q','u','link','dest','target']){const v=x.searchParams.get(k);if(v&&/^https?:/.test(v))return v}}
+  if(/(^|\.)cdn\.ampproject\.org$/.test(x.hostname)){const m=x.pathname.match(/^\/[a-z]\/s\/(.+)/);if(m)return'https://'+m[1]}}catch{}return u}
+function pickTarget(html,base){const doc=new DOMParser().parseFromString(html,'text/html');
+  const c=doc.querySelector('link[rel=canonical]'),og=doc.querySelector('meta[property="og:url"]'),rf=doc.querySelector('meta[http-equiv=refresh i]');
+  const cands=[c&&c.getAttribute('href'),og&&og.getAttribute('content'),rf&&((rf.getAttribute('content')||'').match(/url=['"]?([^'"]+)/i)||[])[1],...[...doc.querySelectorAll('a[href]')].map(a=>a.getAttribute('href'))]
+    .map(u=>unwrapParam(absu(u,base))).filter(u=>/^https?:/.test(u));
+  return cands.find(u=>{try{return!GOOGLE_HOST.test(new URL(u).hostname)&&!WRAP_HOST.test(new URL(u).hostname)}catch{return false}})||''}
+async function resolveUrl(url){
+  url=unwrapParam(url);let h='';try{h=new URL(url).hostname}catch{return url}
+  if(!WRAP_HOST.test(h)&&!GOOGLE_HOST.test(h))return url;
+  try{const r=await fetchT('https://r.jina.ai/'+url,{headers:jinaHeaders({'X-Return-Format':'html'})},30000);if(r.ok){const j=await r.json();const d=j.data||{};
+    const fu=unwrapParam(d.url||'');if(fu&&!GOOGLE_HOST.test(host(fu))&&!WRAP_HOST.test(host(fu)))return fu;
+    const t=pickTarget(d.html||d.content||'',d.url||url);if(t)return t}}catch{}
+  try{const t=pickTarget(await fetchText(url),url);if(t)return t}catch{}
+  return url}
+
+/* ---------- article fetching ---------- */
+const JINA_REMOVE='header, footer, nav, aside, form, iframe, [role=navigation], [role=banner], [role=contentinfo], [role=complementary], .ad, .ads, .advert, .advertisement, .social, .share, .sharing, .related, .newsletter, .comments, #comments, .breadcrumb, .tags, .trending, .also-read';
+function jinaHeaders(extra){const h={Accept:'application/json','X-Remove-Selector':JINA_REMOVE,...extra};if(S.jinaKey)h.Authorization='Bearer '+S.jinaKey;return h}
+function pageMeta(doc,url){const meta=(...ns)=>{for(const n of ns){const m=doc.querySelector(`meta[property="${n}"],meta[name="${n}"],meta[itemprop="${n}"]`);if(m&&m.getAttribute('content'))return m.getAttribute('content').trim()}return''};
+  return{title:meta('og:title','twitter:title')||(doc.title||'').trim(),image:absu(meta('og:image','twitter:image'),url),author:meta('author','article:author','parsely-author'),
+    site:meta('og:site_name'),published:meta('article:published_time','date','pubdate','datePublished'),excerpt:meta('og:description','description','twitter:description')}}
+async function readable(html,url){
+  try{if(!window.Readability)await loadScript(READABILITY)}catch{return null}
+  try{const doc=new DOMParser().parseFromString(html,'text/html');let b=doc.querySelector('base');if(!b){b=doc.createElement('base');(doc.head||doc.documentElement).prepend(b)}b.setAttribute('href',url);
+    const m=pageMeta(doc,url);const a=new Readability(doc,{charThreshold:300}).parse();if(!a||!a.content)return null;
+    return{title:a.title||m.title,html:sanitize(a.content,url),author:a.byline||m.author,site:a.siteName||m.site,published:a.publishedTime||m.published,excerpt:a.excerpt||m.excerpt,image:m.image,url}}catch{return null}}
 async function fetchArticle(url){
-  let jerr,weak=null;
-  try{const h={Accept:'application/json'};if(S.jinaKey)h.Authorization='Bearer '+S.jinaKey;
-    const r=await fetchT('https://r.jina.ai/'+url,{headers:h},45000);
-    if(!r.ok)throw new Error('reader '+r.status+(r.status===429?' (rate limit — add a Jina key in Settings)':''));
-    const j=await r.json();const d=j.data||{};const md=String(d.content||'').trim();
-    if(!md)throw new Error('reader returned no text');
-    const x={title:d.title||'',html:sanitize(md2html(md),d.url||url),published:d.publishedTime||'',excerpt:d.description||'',url:d.url||url};
-    if(textOf(x.html).length>=400)return x;weak=x;
-  }catch(e){jerr=e}
-  try{const raw=await fetchText(url);const doc=new DOMParser().parseFromString(raw,'text/html');const x=extract(doc,url);
-    if(textOf(x.html).length>(weak?textOf(weak.html).length:150))return x;if(weak)return weak;throw new Error('no article text found');
-  }catch(e){if(weak)return weak;throw new Error([jerr&&jerr.message,e.message].filter(Boolean).join(' · '))}
-}
+  url=await resolveUrl(url);
+  const errs=[],len=x=>x?textOf(x.html).length:0;let best=null;
+  const consider=x=>{if(x&&len(x)>len(best))best=x};
+  // 1) full page HTML (Jina renders JS pages; else direct/proxy) → Readability
+  let page=null;
+  try{const r=await fetchT('https://r.jina.ai/'+url,{headers:jinaHeaders({'X-Return-Format':'html'})},45000);
+    if(r.status===429)errs.push('reader rate limit — add a Jina key in Settings');
+    if(r.ok){const j=await r.json();const d=j.data||{};const h=d.html||d.content||'';if(/<\w/.test(h)&&h.length>500)page={html:h,url:d.url||url}}}catch(e){errs.push(e.message)}
+  if(!page){try{page={html:await fetchText(url),url}}catch(e){errs.push(e.message)}}
+  if(page){const r=await readable(page.html,page.url);if(r&&len(r)>=400)return tidyX(r);consider(r);
+    try{consider(extract(new DOMParser().parseFromString(page.html,'text/html'),page.url))}catch{}
+    if(len(best)>=800)return tidyX(best)}
+  // 2) Jina's own markdown extraction as a last resort
+  try{const r=await fetchT('https://r.jina.ai/'+url,{headers:jinaHeaders({})},45000);if(r.ok){const j=await r.json();const d=j.data||{};const md=String(d.content||'').trim();
+    if(md){const x={title:d.title||'',html:sanitize(md2html(md),d.url||url),published:d.publishedTime||'',excerpt:d.description||'',url:d.url||url};tidyX(x);if(!best||len(x)>len(best)*1.3)best=x}}
+    else errs.push('reader '+r.status)}catch(e){errs.push(e.message)}
+  if(best&&len(best)>60)return tidyX(best);
+  throw new Error([...new Set(errs)].join(' · ')||'no article text found')}
 function firstParaText(root){const p=[...root.querySelectorAll('p')].map(p=>p.textContent.replace(/\s+/g,' ').trim()).find(t=>t.length>70);return(p||root.textContent.replace(/\s+/g,' ').trim()).slice(0,260)}
 async function storeContent(d,x){
   const doc=new DOMParser().parseFromString('<body><div id="__r">'+(x.html||'')+'</div></body>','text/html');const root=doc.getElementById('__r');
@@ -547,7 +621,8 @@ async function storeContent(d,x){
   const fh=root.querySelector('h1,h2');if(fh&&title&&[...root.children].slice(0,3).includes(fh)&&norm(fh.textContent)===norm(title))fh.remove();
   const text=root.textContent.replace(/\s+/g,' ').trim();
   d.words=text?text.split(' ').length:0;
-  if(x.title&&(!d.title||d.title===d.url))d.title=stripTags(x.title);
+  if(x.url&&d.url&&x.url!==d.url&&/^https?:/.test(x.url)&&!GOOGLE_HOST.test(host(x.url))){d.url=cleanUrl(x.url)||x.url;if(!d.site||WRAP_HOST.test(d.site)||GOOGLE_HOST.test(d.site))d.site=host(d.url);if(d.title&&/^https?:/.test(d.title))d.title=d.url}
+  if(x.title&&(!d.title||/^https?:/.test(d.title)))d.title=stripTags(x.title);
   if(x.author&&!d.author)d.author=x.author;if(x.site&&(!d.site||d.site===host(d.url)))d.site=x.site;if(d.url&&!d.site)d.site=host(d.url);
   if(!d.image){const im=x.image||(root.querySelector('img')||{getAttribute:()=>''}).getAttribute('src');if(im&&!/^data:/.test(im))d.image=im}
   if(!d.excerpt||d.excerpt.length<40)d.excerpt=stripTags(x.excerpt||firstParaText(root)).slice(0,260);
@@ -563,7 +638,7 @@ async function processDoc(id){const d=docById(id);if(!d)return;d.status='pending
   try{const x=await fetchArticle(d.url);await storeContent(d,x);d.status='ok';delete d.error}catch(e){d.status='error';d.error=e.message}
   if(docById(id)){await saveDoc(d);renderSoon();if(CUR&&CUR.id===id)renderReader({keepPos:true})}}
 async function saveUrl(raw,loc='inbox',silent){
-  const url=cleanUrl(extractUrls(raw)[0]||raw.trim());if(!/^https?:/.test(url))throw new Error('Not a valid link');
+  const url=cleanUrl(unwrapParam(extractUrls(raw)[0]||raw.trim()));if(!/^https?:/.test(url))throw new Error('Not a valid link');
   const ex=DOCS.find(d=>d.url===url);
   if(ex){if(ex.location!==loc&&(ex.location==='feed'||ex.location==='archive')){ex.location=loc;ex.savedAt=Date.now();await saveDoc(ex)}
     if(!silent)toast('Already in your library');render();return ex}
@@ -682,7 +757,7 @@ async function ingest(f,items,initial){
   for(const it of(initial?items.slice(0,25):items)){if(!it.url||known.has(it.url))continue;known.add(it.url);
     const d={id:uid(),type:'article',location:'feed',feedId:f.id,url:it.url,title:it.title,site:f.title,author:it.author,image:it.image||'',
       published:it.published||Date.now(),createdAt:Date.now(),savedAt:it.published||Date.now(),seen:false,tags:[],status:'ok'};
-    const html=it.content?sanitize(it.content,it.url):'';
+    const html=it.content?tidy(sanitize(it.content,it.url)):'';
     if(html){if(!d.image){const m=html.match(/<img[^>]+src="([^"]+)"/);if(m)d.image=m[1].replace(/&amp;/g,'&')}await storeContent(d,{html,title:d.title});d.partial=textOf(html).length<1500}
     else{d.partial=true;d.hasContent=false}
     await saveDoc(d);n++}
@@ -1005,6 +1080,7 @@ function lookHtml(){return`
   <div class="field"><label>Text size</label>${step('size',14,30,1)}</div>
   <div class="field"><label>Line spacing</label>${step('lh',1.3,2.2,.05)}</div>
   <div class="field"><label>Line width</label>${step('width',480,960,40)}</div>
+  <div class="field"><label>Images</label><div class="seg" data-k="noImages">${seg([[false,'Show'],[true,'Hide']],S.noImages)}</div></div>
   <div class="field"><label>Justify</label><div class="seg" data-k="justify">${seg([[false,'Off'],[true,'On']],S.justify)}</div></div>
   <div class="field"><label>Highlight</label><div class="seg" data-k="hlColor">${HLC.map(c=>`<button data-v="${c}" class="${S.hlColor===c?'on':''}"><i class="cdot c-${c}"></i></button>`).join('')}</div></div>`}
 function seg(opts,cur){return opts.map(([v,l])=>`<button data-v="${v}" class="${String(cur)===String(v)?'on':''}">${l}</button>`).join('')}
@@ -1206,6 +1282,7 @@ function wire(){
   $('#rBack').onclick=closeReader;$('#rMore').onclick=readerMenu;
   $('#rAa').onclick=()=>openSheet('<h3>Appearance</h3>'+lookHtml(),sh=>{sh.onclick=ctrlClick});
   $('#rscroll').addEventListener('scroll',onScroll,{passive:true});
+  $('#body').addEventListener('error',e=>{const t=e.target;if(t.tagName==='IMG')(t.closest('figure')||t).style.display='none'},true);
   $('#rbot').onclick=e=>{const b=e.target.closest('[data-r]');if(b)readerAct(b.dataset.r)};
   $('#rart').addEventListener('click',e=>{
     const x=e.target.closest('[data-x]');if(x){const d=CUR;if(x.dataset.x==='retry'){d.status='';enqueue(d.id);renderReader()}else if(x.dataset.x==='archive')readerAct('archive');else if(x.dataset.x==='orig')open(d.url,'_blank','noopener');return}
@@ -1225,6 +1302,8 @@ function wire(){
   [DOCS,FEEDS,HLS]=await Promise.all([DB.all('docs'),DB.all('feeds'),DB.all('highlights')]);
   setView('lib');
   DOCS.filter(d=>d.status==='pending').forEach(d=>enqueue(d.id));
+  if(!localStorage.getItem('sambh.clean2')){localStorage.setItem('sambh.clean2','1');const hl=new Set(HLS.map(h=>h.docId));
+    DOCS.filter(d=>d.type==='article'&&d.url&&d.location!=='feed'&&!hl.has(d.id)).forEach(d=>enqueue(d.id))}
   await handleLaunch();
   if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
   if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
