@@ -1347,7 +1347,7 @@ let READY=false;const READYQ=[];
 window.sambhShared=function(o){const run=async()=>{try{
   for(const f of(o.files||[])){try{const r=await fetch(f.url);const b=await r.blob();await importFile(new File([b],f.name||'shared',{type:f.type||b.type}))}catch(e){toast(`${f.name}: ${e.message}`,{ms:6000})}}
   const t=[o.text,o.subject].filter(Boolean).join(' ');const u=extractUrls(t)[0];
-  if(u)await saveUrl(u,'inbox');else if(!(o.files||[]).length&&t.trim())await createLocalDoc({type:'note',title:(o.subject||t).slice(0,60),html:sanitize(md2html(t),'')});
+  if(u){await saveUrl(u,'inbox');console.log('SambhShared: saved '+u)}else if(!(o.files||[]).length&&t.trim())await createLocalDoc({type:'note',title:(o.subject||t).slice(0,60),html:sanitize(md2html(t),'')});
   if(CUR)await closeReader();S.libLoc='inbox';saveS();if(VIEW!=='lib')setView('lib');else render()}catch(e){toast(e.message)}};
   READY?run():READYQ.push(run)};
 (async()=>{

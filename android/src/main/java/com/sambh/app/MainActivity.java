@@ -78,7 +78,7 @@ public class MainActivity extends Activity {
     private FrameLayout root;
     private WebViewAssetLoader assetLoader;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final ExecutorService pool = Executors.newFixedThreadPool(4);
+    private static final ExecutorService pool = Executors.newFixedThreadPool(4);
     private boolean pageReady = false;
     private final List<String> pendingJs = new ArrayList<>();
     private ValueCallback<Uri[]> fileCallback;
@@ -89,6 +89,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        Log.i(TAG, "onCreate");
         shim = readRaw(R.raw.shim);
 
         File shared = new File(getCacheDir(), "shared");
@@ -752,11 +753,19 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        Log.i(TAG, "onDestroy");
         try {
             if (tts != null) tts.shutdown();
         } catch (Exception ignored) {
         }
-        pool.shutdownNow();
+        try {
+            if (web != null) {
+                root.removeView(web);
+                web.destroy();
+                web = null;
+            }
+        } catch (Exception ignored) {
+        }
         super.onDestroy();
     }
 }
