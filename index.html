@@ -101,6 +101,8 @@ a{color:var(--accent)}
 #rbot button.on{color:var(--accent)}
 #rbot i{display:block;height:22px}
 .dtitle{font-family:var(--rfont);font-size:calc(var(--rsize) * 1.45);line-height:1.2;margin:.3em 0 .45em;overflow-wrap:break-word}
+.lead{display:block;width:100%;max-height:60vh;object-fit:cover;border-radius:8px;margin:0 0 1.4em}
+body.noimg .lead{display:none}
 .dmeta{font-size:13px;color:var(--muted);margin-bottom:1.4em}
 .dmeta a{color:var(--muted)}
 .sum{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px 16px;margin:0 0 1.5em;font-size:15px;line-height:1.55}
@@ -137,7 +139,7 @@ mark.flash{outline:2px solid var(--accent);outline-offset:2px}
 .speaking{background:var(--accent2);border-radius:4px;box-shadow:0 0 0 6px var(--accent2)}
 
 #selbar{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(70px + env(safe-area-inset-bottom));z-index:6;display:flex;background:var(--fg);color:var(--bg);border-radius:14px;padding:3px;box-shadow:0 8px 24px rgba(0,0,0,.25)}
-#selbar button{padding:9px 11px;font-size:13px;display:flex;align-items:center;gap:5px;border-radius:11px;white-space:nowrap}
+#selbar button{padding:9px 9px;font-size:13px;display:flex;align-items:center;gap:5px;border-radius:11px;white-space:nowrap}
 #selbar button:active{background:rgba(127,127,127,.3)}
 #selbar i{display:flex}
 #selbar .ic{width:18px;height:18px}
@@ -155,6 +157,9 @@ mark.flash{outline:2px solid var(--accent);outline-offset:2px}
 #scrim.on{opacity:1;pointer-events:auto}
 .sheet{position:fixed;left:0;right:0;bottom:0;z-index:41;background:var(--card);border-radius:20px 20px 0 0;max-height:88vh;overflow-y:auto;padding:6px 16px calc(18px + env(safe-area-inset-bottom));transform:translateY(105%);transition:transform .25s;max-width:640px;margin:0 auto;box-shadow:0 -6px 30px rgba(0,0,0,.15)}
 .sheet.on{transform:none}
+.sheet.tall{height:86vh;display:flex;flex-direction:column}
+.kosh-head{display:flex;align-items:center;gap:8px;margin:0 0 8px}.kosh-head b{display:flex;align-items:center;gap:6px;font-size:16px}
+iframe.kosh{flex:1;width:100%;border:1px solid var(--line);border-radius:14px;background:#fff;min-height:0}
 .sheet .grab{width:40px;height:4px;border-radius:2px;background:var(--line);margin:4px auto 10px}
 .sheet h3{margin:4px 0 12px;font-size:17px;display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
 .sheet textarea,.sheet input{margin:4px 0}
@@ -246,6 +251,7 @@ mark.flash{outline:2px solid var(--accent);outline-offset:2px}
   <div id="selbar" class="hidden">
     <button data-s="hl"><i data-ic="hl"></i>Highlight</button>
     <button data-s="note"><i data-ic="note"></i>Note</button>
+    <button data-s="kosh"><i data-ic="book"></i>Kosh</button>
     <button data-s="ask"><i data-ic="spark"></i>Ask</button>
     <button data-s="copy"><i data-ic="copy"></i></button>
   </div>
@@ -272,7 +278,7 @@ mark.flash{outline:2px solid var(--accent);outline-offset:2px}
 
 <script>
 'use strict';
-const VERSION='1.1.0';
+const VERSION='1.2.0';
 const READABILITY='https://cdn.jsdelivr.net/npm/@mozilla/readability@0.5.0/Readability.js';
 const PDFJS='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -324,12 +330,13 @@ link:'<path d="M10 14a5 5 0 007 0l3-3a5 5 0 00-7-7l-1 1"/><path d="M14 10a5 5 0 
 share:'<path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 13v7h14v-7"/>',trash:'<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
 list:'<path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/>',refresh:'<path d="M20 11a8 8 0 10-2.3 5.7M20 4v7h-7"/>',
 file:'<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/>',copy:'<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/>',
+book:'<path d="M5 4h11a3 3 0 013 3v13H8a3 3 0 01-3-3z"/><path d="M5 17a3 3 0 013-3h11"/><path d="M9 8h6"/>',
 ext:'<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v6H4V6h6"/>',download:'<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'};
 const ic=(n,c='')=>`<svg class="ic ${c}" viewBox="0 0 24 24" aria-hidden="true">${IC[n]||''}</svg>`;
 
 /* ---------- settings ---------- */
 const DEF={theme:'auto',font:'serif',size:19,lh:1.65,width:680,justify:false,noImages:false,hlColor:'yellow',
-  aiProvider:'gemini',aiKey:'',aiModel:'',jinaKey:'',proxy:'',ttsRate:1,ttsVoice:'',
+  aiProvider:'gemini',koshUrl:'',aiKey:'',aiModel:'',jinaKey:'',proxy:'',ttsRate:1,ttsVoice:'',
   autoRefresh:true,lastFeedRefresh:0,libLoc:'inbox',libType:'all',libSort:'new',feedSel:'all',feedUnseen:true};
 let S={...DEF};try{Object.assign(S,JSON.parse(localStorage.getItem('sambh.s')||'{}'))}catch{}
 const saveS=()=>localStorage.setItem('sambh.s',JSON.stringify(S));
@@ -342,7 +349,7 @@ function applyLook(){
   de.style.setProperty('--rfont',FONTS[S.font]||FONTS.serif);de.style.setProperty('--rsize',S.size+'px');
   de.style.setProperty('--rlh',S.lh);de.style.setProperty('--rwidth',S.width+'px');
   $('meta[name=theme-color]').content=getComputedStyle(de).getPropertyValue('--bg').trim();
-  $('#body').classList.toggle('just',!!S.justify);$('#body').classList.toggle('noimg',!!S.noImages);
+  $('#body').classList.toggle('just',!!S.justify);$('#body').classList.toggle('noimg',!!S.noImages);document.body.classList.toggle('noimg',!!S.noImages);
 }
 DARKQ.addEventListener('change',applyLook);
 
@@ -385,7 +392,7 @@ function closeLayer(key){return navChain=navChain.then(()=>new Promise(res=>{con
   const t=setTimeout(res,800);popWaiters.push(()=>{clearTimeout(t);res()});history.go(-(LAYERS.length-i))}))}
 const isOpen=key=>LAYERS.some(l=>l.key===key);
 
-function openSheet(html,onMount){const sh=$('#sheet');sh.onclick=null;sh.oninput=null;sh.onchange=null;
+function openSheet(html,onMount){const sh=$('#sheet');sh.classList.remove('tall');sh.onclick=null;sh.oninput=null;sh.onchange=null;
   sh.innerHTML='<div class="grab"></div>'+html;sh.scrollTop=0;
   if(!isOpen('sheet')){sh.classList.add('on');$('#scrim').classList.add('on');pushLayer('sheet',()=>{sh.classList.remove('on');$('#scrim').classList.remove('on');sh.onclick=null})}
   if(onMount)onMount(sh);return sh}
@@ -472,9 +479,11 @@ function fixAttrs(el,tag,base){
   if(tag==='a'){const h=absu(el.getAttribute('href'),base);if(h&&/^https?:/i.test(h)){keep.href=h;keep.target='_blank';keep.rel='noopener noreferrer'}}
   else if(tag==='img'){
     const w=+el.getAttribute('width'),hh=+el.getAttribute('height');if((w&&w<4)||(hh&&hh<4)){el.remove();return}
-    let s=el.getAttribute('src')||'';const ds=el.getAttribute('data-src')||el.getAttribute('data-lazy-src')||el.getAttribute('data-original')||el.getAttribute('data-url');
-    if(ds&&(!s||/^data:image\/(gif|svg)/.test(s)))s=ds;
-    if(!s||/^data:image\/gif/.test(s)){const ss=el.getAttribute('srcset')||el.getAttribute('data-srcset');if(ss)s=pickSrcset(ss)}
+    let s=el.getAttribute('src')||'';
+    const ds=['data-src','data-lazy-src','data-original','data-original-src','data-hi-res-src','data-full-src','data-large-src','data-url','data-img','data-image','data-lazy'].map(a=>el.getAttribute(a)).find(v=>v&&/^(https?:|\/|\.|[\w-]+\/)/.test(v.trim()));
+    const ss=el.getAttribute('data-srcset')||el.getAttribute('data-lazy-srcset')||el.getAttribute('srcset');
+    const weak=!s||/^data:/.test(s)||/(placeholder|blank|spacer|lazy|loading|grey|gray|1x1|transparent|default)[^\/]*\.(gif|png|jpe?g|svg|webp)/i.test(s);
+    if(ds)s=ds;else if(weak&&ss)s=pickSrcset(ss)||s;
     s=absu(s,base);if(!s){el.remove();return}
     keep.src=s;const alt=el.getAttribute('alt');if(alt)keep.alt=alt;keep.loading='lazy';keep.decoding='async';keep.referrerpolicy='no-referrer'}
   else if(tag==='td'||tag==='th'){for(const a of['colspan','rowspan']){const v=el.getAttribute(a);if(v&&/^\d+$/.test(v))keep[a]=v}}
@@ -488,6 +497,7 @@ function cleanTree(el,doc,base){
     if(ch.nodeType===3)continue;
     if(ch.nodeType!==1){ch.remove();continue}
     const tag=ch.localName.toLowerCase();
+    if(tag==='noscript'&&ch.querySelector('img')){const fr=doc.createDocumentFragment();while(ch.firstChild)fr.appendChild(ch.firstChild);ch.replaceWith(fr);continue}
     if(DROP.has(tag)){ch.remove();continue}
     cleanTree(ch,doc,base);
     if(MAP[tag]){const n=doc.createElement(MAP[tag]);while(ch.firstChild)n.appendChild(ch.firstChild);ch.replaceWith(n);continue}
@@ -507,6 +517,7 @@ function extract(doc,url){
   const meta=(...ns)=>{for(const n of ns){const m=doc.querySelector(`meta[property="${n}"],meta[name="${n}"],meta[itemprop="${n}"]`);if(m&&m.getAttribute('content'))return m.getAttribute('content').trim()}return''};
   const r={title:meta('og:title','twitter:title')||(doc.title||'').trim(),image:absu(meta('og:image','twitter:image'),url),author:meta('author','article:author','parsely-author'),
     site:meta('og:site_name'),published:meta('article:published_time','date','pubdate','datePublished'),excerpt:meta('og:description','description','twitter:description'),url};
+  doc.querySelectorAll('noscript').forEach(n=>{if(/<img/i.test(n.innerHTML||n.textContent)){const t=doc.createElement('div');t.innerHTML=n.textContent.includes('<img')?n.textContent:n.innerHTML;n.replaceWith(...t.childNodes)}});
   doc.querySelectorAll('script,style,noscript,iframe,form,nav,footer,aside,button,svg,[role=navigation],[role=banner],[role=contentinfo],[role=complementary],[aria-hidden=true],[hidden]').forEach(e=>e.remove());
   doc.querySelectorAll('[class],[id]').forEach(e=>{if(e===doc.body||e===doc.documentElement)return;const s=((typeof e.className==='string'?e.className:'')+' '+e.id).toLowerCase();
     if(JUNKCLS.test(s)&&!/(article-?body|post-?body|entry-?content|story-?body|article-?content|main-?content)/.test(s))e.remove()});
@@ -532,7 +543,7 @@ async function fetchText(url){let last;
 const JUNKCLS=/(comment|share|sharing|social|related|promo|advert|\bads?\b|ad-?slot|ad-?unit|ad-?container|dfp|sponsor|sidebar|newsletter|subscribe|popup|modal|cookie|consent|breadcrumb|recommend|outbrain|taboola|signup|paywall|also-?read|read-?more|more-?stories|top-?stories|trending|most-?(read|popular)|tag-?list|\btags\b|widget|toolbar|sticky|follow|app-?download|whatsapp|telegram|author-?bio|byline-?share|next-?article|prev-?article|pagination|footer|header|masthead|navbar|\bnav\b|menu|disclaimer|print-?only|video-?player|livestream|poll|quiz)/;
 const JUNK_START=/^(advertisement|sponsored|promoted|also read|read also|also see|also watch|read more|more from|more on this|related( (articles?|stories|posts|news|coverage|reading|content))?|recommended|you may (also )?like|you might (also )?like|don'?t miss|must read|trending|top stories|latest (news|stories|videos)|most (read|popular|viewed)|subscribe|sign up|sign in|log ?in to|register (now|for)|follow us|follow (the )?[\w ]{1,30} on|share (this|on|via)|click here|tap here|download (the |our )?app|get the (latest|app)|join (our|us)|join the|stay updated|newsletter|leave a (comment|reply)|skip to|story continues|continue reading|listen to (this|the)|scroll to continue|first published|last updated|updated on|published on|tags?:|topics?:|filed under|copyright|all rights reserved|©|photo ?:|image ?:|credit ?:|file photo|representational image|watch( video)?:|also on|catch (all|the latest)|check out (our|the latest)|for more (news|updates)|click to|visit our|to read more|this article (was|is) (first|originally)|disclaimer)/i;
 const JUNK_EXACT=/^(ad|ads|advertisement|email|print|close|menu|search|home|tweet|share|comments?|reply|next|previous|prev|back|top|loading\.*|x|facebook|twitter|linkedin|whatsapp|telegram|reddit|pinterest|copy link|listen|play|pause|\d+ ?min(ute)?s? read|\d+ comments?)\W*$/i;
-const JUNKIMG=/(logo|icon|sprite|avatar|gravatar|pixel|tracking|spacer|blank\.gif|1x1|badge|doubleclick|googlesyndication|adsystem|adserver|placeholder|lazy[-_]?load|loader|spinner|emoji|share[-_]|social|whatsapp|facebook|twitter|subscribe|banner[-_]?ad|\/ads?\/|feeds\.feedburner)/i;
+const JUNKIMG=/((^|[\/_.-])(logo|logos|icon|icons|sprite|avatar|avatars|badge|spinner|loader|emoji)([\/_.-]|$)|gravatar\.com|doubleclick|googlesyndication|adsystem|adserver|\/ads?\/|tracking[-_]?pixel|spacer\.gif|blank\.gif|1x1\.|feeds\.feedburner|\/share[-_]|whatsapp|facebook\.com|twitter\.com\/i|platform\.twitter)/i;
 function linkDensity(el){const t=el.textContent.replace(/\s+/g,' ').trim().length||1;let l=0;el.querySelectorAll('a').forEach(a=>l+=a.textContent.replace(/\s+/g,' ').trim().length);return l/t}
 function tidy(html){
   const doc=new DOMParser().parseFromString('<body><div id="__r">'+(html||'')+'</div></body>','text/html');const root=doc.getElementById('__r');
@@ -1024,6 +1035,10 @@ function closeReaderNow(){saveProgress(true);TTS.stop();hideSelBar();$('#reader'
 const closeReader=()=>closeLayer('reader');
 function renderHead(){const d=CUR;$('#rTitle').textContent=d.title;
   $('#rhead').innerHTML=`<h1 class="dtitle">${esc(d.title||'Untitled')}</h1><div class="dmeta">${[d.url?`<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.site||host(d.url))}</a>`:esc(d.site||''),d.author&&esc(d.author),d.published&&fmtDate(d.published),d.words&&readMins(d.words)+' min read'].filter(Boolean).join(' · ')}</div>`}
+function leadImage(d){if(!d.image||/^data:/.test(d.image)||d.type==='pdf'||d.type==='note'||d.type==='epub')return'';
+  const b=$('#body');const first=[...b.querySelectorAll('p,img,figure,h2,h3,li')].slice(0,4);const key=s=>String(s||'').split('?')[0].replace(/^https?:\/\//,'');
+  if(first.some(e=>e.tagName==='IMG'||e.tagName==='FIGURE'||e.querySelector('img')))return'';if([...b.querySelectorAll('img')].some(i=>key(i.getAttribute('src'))===key(d.image)))return'';
+  return`<img class="lead" src="${esc(d.image)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">`}
 function updReaderBtns(){const d=CUR;if(!d)return;$('#rLaterL').textContent=d.location==='feed'?'Save':d.location==='later'?'Inbox':'Later';$('#rArchL').textContent=d.location==='archive'?'Unarchive':'Archive'}
 async function renderReader(opt={}){
   const d=CUR;if(!d)return;const sc=$('#rscroll');const keepRatio=opt.keepPos&&sc.scrollHeight>sc.clientHeight?sc.scrollTop/(sc.scrollHeight-sc.clientHeight):null;
@@ -1035,6 +1050,7 @@ async function renderReader(opt={}){
   else if(d.partial&&d.url){if(d.status!=='pending'&&d.status!=='error'){stat.innerHTML='<div class="banner"><span class="spin"></span> Loading the full article…</div>';enqueue(d.id)}
     else if(d.status==='error')stat.innerHTML=`<div class="banner">Showing the feed preview — full article couldn't be fetched. <a href="${esc(d.url)}" target="_blank" rel="noopener">Open original</a></div>`}
   $('#rfoot').innerHTML=c?`<div class="endrow"><button class="btn" data-x="archive">${ic('check','sm')} ${d.location==='archive'?'Done':'Archive'}</button>${d.url?`<button class="btn sec" data-x="orig">${ic('ext','sm')} Original</button>`:''}</div>`:'';
+  if(c){const li=leadImage(d);if(li)$('#rhead').insertAdjacentHTML('beforeend',li)}
   paintAll();BLOCKS=collectBlocks();
   requestAnimationFrame(()=>{
     if(opt.hl){scrollToHL(opt.hl);return}
@@ -1125,10 +1141,10 @@ function hlSheet(h,focusNote){
   openSheet(`<h3>${ic('hl')} Highlight</h3><blockquote class="hq">${esc(h.text)}</blockquote>
     <div class="row" id="hCol">${HLC.map(c=>`<button class="cdot c-${c}${(h.color||'yellow')===c?' on':''}" data-c="${c}" aria-label="${c}"></button>`).join('')}</div>
     <textarea id="hNote" rows="3" placeholder="Add a note…" style="margin-top:12px">${esc(h.note||'')}</textarea>
-    <div class="row" style="margin-top:10px"><button class="btn" id="hSave">Save</button><button class="btn sec" id="hAsk">${ic('spark','sm')} Ask</button><button class="btn sec" id="hCopy">${ic('copy','sm')}</button><span class="grow"></span><button class="btn sec danger" id="hDel">${ic('trash','sm')}</button></div>`,sh=>{
+    <div class="row" style="margin-top:10px"><button class="btn" id="hSave">Save</button><button class="btn sec" id="hKosh">${ic('book','sm')} Kosh</button><button class="btn sec" id="hAsk">${ic('spark','sm')} Ask</button><button class="btn sec" id="hCopy">${ic('copy','sm')}</button><span class="grow"></span><button class="btn sec danger" id="hDel">${ic('trash','sm')}</button></div>`,sh=>{
     $('#hCol',sh).onclick=async e=>{const b=e.target.closest('[data-c]');if(!b)return;h.color=b.dataset.c;await DB.put('highlights',h);markNote(h);$$('#hCol .cdot',sh).forEach(x=>x.classList.toggle('on',x===b))};
     $('#hSave',sh).onclick=async()=>{h.note=$('#hNote',sh).value.trim();await DB.put('highlights',h);markNote(h);await closeSheet();toast('Saved')};
-    $('#hAsk',sh).onclick=()=>ghostSheet({text:h.text,hl:h});
+    $('#hAsk',sh).onclick=()=>ghostSheet({text:h.text,hl:h});$('#hKosh',sh).onclick=()=>koshSheet(h.text);
     $('#hCopy',sh).onclick=()=>copy(h.text+(h.note?'\n\n'+h.note:''));
     $('#hDel',sh).onclick=async()=>{await deleteHL(h);await closeSheet();toast('Highlight removed',{undo:async()=>{await DB.put('highlights',h);HLS.push(h);if(CUR&&CUR.id===h.docId)paintHL(h)}})};
     if(focusNote)setTimeout(()=>$('#hNote',sh).focus(),280)})}
@@ -1150,9 +1166,19 @@ document.addEventListener('selectionchange',()=>{if(!CUR)return;const sel=getSel
   clearTimeout(selHideT);selHideT=setTimeout(hideSelBar,450)});
 async function selAction(a){const r=selRange;if(!r)return;
   if(a==='copy'){copy(r.toString());return}
+  if(a==='kosh'){const t=r.toString().trim();hideSelBar();try{getSelection().removeAllRanges()}catch{}koshSheet(t);return}
   if(a==='ask'){const text=r.toString().trim();hideSelBar();ghostSheet({text,range:r});return}
   const h=await createHL(r);if(!h)return;if(a==='note')hlSheet(h,true)}
 
+/* ---------- Kosh dictionary (your Kosh app, embedded) ---------- */
+function koshBase(){let u=(S.koshUrl||'').trim()||'https://yesvarun.github.io/kosh/';if(!/\/$/.test(u)&&!/\.html?$/.test(u))u+='/';return u}
+function koshSheet(text){
+  const word=(String(text).replace(/https?:\/\/\S+/g,' ').match(/[A-Za-z\u0900-\u097F\u0A00-\u0A7F'’-]{2,}/)||[''])[0].replace(/[’']s$/,'');
+  if(!word)return toast('Select a word first');
+  const base=koshBase(),src=(/\.html?$/.test(base)?base:base+'index.html')+'?text='+encodeURIComponent(word);
+  openSheet(`<div class="kosh-head"><b>${ic('book')} Kosh</b><span class="muted small">${esc(word)}</span><span class="grow"></span><button class="btn sec" id="kOpen">${ic('ext','sm')} Open Kosh</button></div>
+    <iframe id="kFrame" class="kosh" src="${esc(src)}" title="Kosh dictionary" allow="clipboard-write; autoplay"></iframe>`,sh=>{
+    sh.classList.add('tall');$('#kOpen',sh).onclick=()=>open(src,'_blank','noopener')})}
 /* ---------- PDF original pages ---------- */
 async function openPdfPages(d){
   const f=await DB.get('files',d.id);if(!f)return toast('Original PDF not stored');
@@ -1217,6 +1243,9 @@ function renderSettings(){
     <div class="hint">Links are parsed with the free Jina Reader (r.jina.ai), falling back to public CORS proxies. A free Jina key lifts the rate limit.</div>
     <div class="field col"><label>Jina API key (optional)</label><input type="password" data-k="jinaKey" value="${esc(S.jinaKey)}" placeholder="jina_…" autocomplete="off"></div>
     <div class="field col"><label>Own CORS proxy (optional)</label><input data-k="proxy" value="${esc(S.proxy)}" placeholder="https://my-worker.workers.dev/?url={url}" autocapitalize="none"></div></div>
+  <div class="sect"><h4>Kosh dictionary</h4>
+    <div class="hint">Select a word while reading → <b>Kosh</b>. Your Kosh app opens right inside Sambh; looked-up words land in Kosh's Saved list and flashcards, and its offline dictionary is used if you downloaded it.</div>
+    <div class="field col"><label>Kosh address</label><input data-k="koshUrl" value="${esc(S.koshUrl)}" placeholder="https://yesvarun.github.io/kosh/" autocapitalize="none"></div></div>
   <div class="sect"><h4>Listen</h4>
     <div class="field col"><label>English voice</label><select data-k="ttsVoice"><option value="">Default</option>${voices.map(v=>`<option value="${esc(v.name)}" ${v.name===S.ttsVoice?'selected':''}>${esc(v.name)} (${esc(v.lang)})</option>`).join('')}</select></div>
     <div class="hint">Punjabi and Hindi articles automatically use a pa-IN / hi-IN voice if your phone has one (Settings → Google TTS → install voice data).</div></div>
@@ -1302,7 +1331,7 @@ function wire(){
   [DOCS,FEEDS,HLS]=await Promise.all([DB.all('docs'),DB.all('feeds'),DB.all('highlights')]);
   setView('lib');
   DOCS.filter(d=>d.status==='pending').forEach(d=>enqueue(d.id));
-  if(!localStorage.getItem('sambh.clean2')){localStorage.setItem('sambh.clean2','1');const hl=new Set(HLS.map(h=>h.docId));
+  if(!localStorage.getItem('sambh.clean3')){localStorage.setItem('sambh.clean3','1');const hl=new Set(HLS.map(h=>h.docId));
     DOCS.filter(d=>d.type==='article'&&d.url&&d.location!=='feed'&&!hl.has(d.id)).forEach(d=>enqueue(d.id))}
   await handleLaunch();
   if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
