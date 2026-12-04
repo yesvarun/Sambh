@@ -611,8 +611,15 @@ async function readable(html,url){
   try{const doc=new DOMParser().parseFromString(html,'text/html');let b=doc.querySelector('base');if(!b){b=doc.createElement('base');(doc.head||doc.documentElement).prepend(b)}b.setAttribute('href',url);
     const m=pageMeta(doc,url);const a=new Readability(doc,{charThreshold:300}).parse();if(!a||!a.content)return null;
     return{title:a.title||m.title,html:sanitize(a.content,url),author:a.byline||m.author,site:a.siteName||m.site,published:a.publishedTime||m.published,excerpt:a.excerpt||m.excerpt,image:m.image,url}}catch{return null}}
+const FB_HOST=/(^|\.)(facebook\.com|fb\.com|fb\.me|fb\.watch)$/i;
+const FB_MSG='Facebook hides posts from other apps. In Facebook long-press the post text → Copy, then in Sambh tap + → Paste.';
 async function fetchArticle(url){
   url=await resolveUrl(url);
+  if(FB_HOST.test(host(url))){const x=await fetchArticle0(url).catch(()=>null);const t=x?textOf(x.html):'';
+    if(!x||t.length<200||/log ?in(to)? (to )?facebook|you must log in|create new account|see more on facebook|forgot (account|password)/i.test(t+' '+(x.title||'')))throw new Error(FB_MSG);
+    return x}
+  return fetchArticle0(url)}
+async function fetchArticle0(url){
   const errs=[],len=x=>x?textOf(x.html).length:0;let best=null;
   const consider=x=>{if(x&&len(x)>len(best))best=x};
   // 1) full page HTML (Jina renders JS pages; else direct/proxy) → Readability
@@ -661,8 +668,27 @@ async function saveUrl(raw,loc='inbox',silent){
     if(!silent)toast('Already in your library');render();return ex}
   const d={id:uid(),type:'article',location:loc,url,title:url,site:host(url),tags:[],createdAt:Date.now(),savedAt:Date.now(),status:'pending'};
   await saveDoc(d);render();enqueue(d.id);if(!silent)toast(loc==='later'?'Saved to Later':'Saved to Inbox');return d}
-async function createLocalDoc({type,title,html,author,image,blob,location}){
-  const d={id:uid(),type,location:location||'inbox',url:'',title:title||'Untitled',author:author||'',site:TYPE[type]||'',tags:[],createdAt:Date.now(),savedAt:Date.now(),status:'ok'};
+/* ---------- post text (Facebook, WhatsApp, X…) → a clean article ---------- */
+function linkify(s){return esc(s).replace(/https?:\/\/[^\s<>"']+/g,u=>{const v=u.replace(/[).,;:!?\]]+$/,'');return `<a href="${v}">${v}</a>`+u.slice(v.length)})}
+function postToHtml(t){
+  t=String(t||'').replace(/\r\n?/g,'\n').replace(/\u00a0/g,' ').replace(/[ \t]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim();
+  t=t.replace(/(…|\.\.\.)?\s*(See more|See less|See translation|See original|Read more)\s*$/gim,'').replace(/\n{3,}/g,'\n\n').trim();
+  if(/^(#{1,6} |[-*] \S|\d+\. \S|> )/m.test(t)&&/\n\n/.test(t))return md2html(t);   // real Markdown
+  return t.split(/\n+/).map(x=>x.trim()).filter(Boolean).map(x=>'<p>'+linkify(x)+'</p>').join('');   // every line break is a paragraph
+}
+function postTitle(t){const first=(String(t).trim().split('\n').find(l=>l.trim())||'Post').trim();const s=(first.match(/^.{20,}?[.!?।](?=\s|$)/)||[first])[0];return s.length>90?s.slice(0,87).replace(/\s+\S*$/,'')+'…':s}
+const postSite=t=>/facebook|fb\.(com|me|watch)/i.test(t)?'Facebook':/whatsapp/i.test(t)?'WhatsApp':/(twitter|x)\.com/i.test(t)?'X':/linkedin/i.test(t)?'LinkedIn':'Post';
+// a share that is mostly text (a copied post) is kept as text; a bare link is fetched
+function isTextPost(t){const rest=String(t||'').replace(/https?:\/\/\S+/g,'').replace(/\s+/g,' ').trim();return rest.length>=280}
+async function saveTextPost(t,title){
+  const urls=extractUrls(t), src=urls.find(u=>FB_HOST.test(host(u))||/twitter\.com|x\.com|linkedin\.com/.test(u))||'';
+  let body=String(t).trim(); if(src&&body.endsWith(src)) body=body.slice(0,-src.length).trim();   // the post's own link goes to "source", not the text
+  const T=title&&title.length>3&&!/^https?:/.test(title)?title:postTitle(body);
+  const lines=body.split('\n'); if(lines[0].trim()===T) body=lines.slice(1).join('\n');           // headline isn't repeated as the first paragraph
+  return createLocalDoc({type:'note',title:T,html:sanitize(postToHtml(body),''),site:postSite(t),url:src})}
+
+async function createLocalDoc({type,title,html,author,image,blob,location,site,url}){
+  const d={id:uid(),type,location:location||'inbox',url:url||'',title:title||'Untitled',author:author||'',site:site||TYPE[type]||'',tags:[],createdAt:Date.now(),savedAt:Date.now(),status:'ok'};
   await storeContent(d,{html,title});if(image)d.image=image;if(type!=='article'&&d.image&&!image)d.image='';
   if(blob)await DB.put('files',{id:d.id,blob});
   await saveDoc(d);render();toast('Saved: '+d.title);return d}
@@ -1003,8 +1029,9 @@ function addSheet(tab){tab=tab||(VIEW==='feed'?'feed':'link');const T={link:'Lin
   openSheet(`<h3>Add to Sambh</h3><div class="seg full" id="aTabs">${Object.entries(T).map(([k,v])=>`<button data-v="${k}" class="${k===tab?'on':''}">${v}</button>`).join('')}</div><div id="aBody"></div>`,sh=>{
     const body=$('#aBody',sh);
     const draw=t=>{
-      if(t==='link'){body.innerHTML=`<textarea id="aUrl" rows="3" placeholder="Paste a link — or several, one per line"></textarea><div class="row" style="margin-top:8px"><button class="btn sec" id="aClip">${ic('copy','sm')} Paste</button><span class="grow"></span><button class="btn sec" id="aLater">Later</button><button class="btn" id="aIn">Inbox</button></div>`;
-        const go=async loc=>{const urls=[...new Set(extractUrls($('#aUrl',sh).value))];if(!urls.length)return toast('No link found');await closeSheet();for(const u of urls)await saveUrl(u,loc,urls.length>1);if(urls.length>1)toast(`Saving ${urls.length} links`);if(VIEW!=='lib')setView('lib');S.libLoc=loc;saveS();render()};
+      if(t==='link'){body.innerHTML=`<textarea id="aUrl" rows="3" placeholder="Paste a link (or several), or a copied post's text"></textarea><div class="hint muted small" style="margin:6px 0 0">Facebook post? In Facebook long-press the post text → Copy, then Paste here.</div><div class="row" style="margin-top:8px"><button class="btn sec" id="aClip">${ic('copy','sm')} Paste</button><span class="grow"></span><button class="btn sec" id="aLater">Later</button><button class="btn" id="aIn">Inbox</button></div>`;
+        const go=async loc=>{const raw=$('#aUrl',sh).value;if(isTextPost(raw)){await closeSheet();const d=await saveTextPost(raw);if(loc!=='inbox'){d.location=loc;await saveDoc(d)}if(VIEW!=='lib')setView('lib');S.libLoc=loc;saveS();render();return}
+          const urls=[...new Set(extractUrls(raw))];if(!urls.length)return toast(raw.trim()?'Too short for an article — paste the whole post':'No link found');await closeSheet();for(const u of urls)await saveUrl(u,loc,urls.length>1);if(urls.length>1)toast(`Saving ${urls.length} links`);if(VIEW!=='lib')setView('lib');S.libLoc=loc;saveS();render()};
         $('#aIn',sh).onclick=()=>go('inbox');$('#aLater',sh).onclick=()=>go('later');
         $('#aClip',sh).onclick=async()=>{try{$('#aUrl',sh).value=await navigator.clipboard.readText()}catch{toast('Clipboard not available — long-press to paste')}};setTimeout(()=>$('#aUrl',sh).focus(),250)}
       else if(t==='feed'){body.innerHTML=`<input id="aFeed" type="url" placeholder="Site, blog or RSS address" autocapitalize="none"><div class="hint muted small" style="margin:6px 0">Works with blogs, Substack, Medium, YouTube channels, news sites — anything with RSS/Atom.</div><div class="row"><label class="btn sec">Import OPML<input type="file" accept=".opml,.xml,text/xml,text/x-opml" hidden id="aOpml"></label><span class="grow"></span><button class="btn" id="aSub">Subscribe</button></div><p id="aFs" class="small muted"></p>`;
@@ -1015,8 +1042,9 @@ function addSheet(tab){tab=tab||(VIEW==='feed'?'feed':'link');const T={link:'Lin
       else if(t==='file'){body.innerHTML=`<label class="drop">${ic('file')}<br>Choose PDF, EPUB, HTML, Markdown or text files<input type="file" multiple hidden id="aFile" accept=".pdf,.epub,.html,.htm,.md,.markdown,.txt,.opml,application/pdf,application/epub+zip,text/*"></label><p class="small muted">PDFs are reflowed into readable text; the original pages stay viewable. Books with images can take a moment.</p>`;
         $('#aFile',sh).onchange=async e=>{const fs=[...e.target.files];if(!fs.length)return;await closeSheet();if(VIEW!=='lib')setView('lib');S.libLoc='inbox';saveS();render();
           for(const f of fs){try{await importFile(f)}catch(err){toast(`${f.name}: ${err.message}`,{ms:6000})}}}}
-      else{body.innerHTML=`<input id="aT" placeholder="Title"><textarea id="aX" rows="8" placeholder="Paste or write text (Markdown works)"></textarea><div class="row" style="margin-top:8px"><span class="grow"></span><button class="btn" id="aSave">Save</button></div>`;
-        $('#aSave',sh).onclick=async()=>{const x=$('#aX',sh).value.trim();if(!x)return;const t=$('#aT',sh).value.trim()||x.split('\n')[0].replace(/^#+\s*/,'').slice(0,80);await closeSheet();createLocalDoc({type:'note',title:t,html:sanitize(md2html(x),'')})}}};
+      else{body.innerHTML=`<input id="aT" placeholder="Title (optional)"><textarea id="aX" rows="8" placeholder="Paste a post or write text (Markdown works)"></textarea><div class="row" style="margin-top:8px"><button class="btn sec" id="aXClip">${ic('copy','sm')} Paste</button><span class="grow"></span><button class="btn" id="aSave">Save</button></div>`;
+        $('#aXClip',sh).onclick=async()=>{try{$('#aX',sh).value=await navigator.clipboard.readText()}catch{toast('Clipboard not available — long-press to paste')}};
+        $('#aSave',sh).onclick=async()=>{const x=$('#aX',sh).value.trim();if(!x)return;const t=$('#aT',sh).value.trim();await closeSheet();saveTextPost(x,t)}}};
     $('#aTabs',sh).onclick=e=>{const b=e.target.closest('button');if(!b)return;$$('#aTabs button',sh).forEach(x=>x.classList.toggle('on',x===b));draw(b.dataset.v)};draw(tab)})}
 function feedsSheet(){
   openSheet(`<h3>${ic('rss')} Feeds</h3><div class="row" style="flex-wrap:nowrap"><input id="fUrl" placeholder="Add site or feed URL" autocapitalize="none"><button class="btn" id="fAdd">Add</button></div><p id="fSt" class="small muted"></p>
@@ -1300,7 +1328,8 @@ async function handleLaunch(){
       for(const i of meta.files||[]){const r=await c.match('__share/'+i);if(!r)continue;const b=await r.blob();const name=decodeURIComponent(r.headers.get('x-name')||'shared');
         try{await importFile(new File([b],name,{type:b.type}))}catch(e){toast(`${name}: ${e.message}`,{ms:6000})}}
       const u=extractUrls(meta.url)[0]||extractUrls(meta.text)[0]||extractUrls(meta.title)[0];
-      if(u)await saveUrl(u,'inbox');else if(!(meta.files||[]).length&&meta.text)await createLocalDoc({type:'note',title:meta.title||meta.text.slice(0,60),html:sanitize(md2html(meta.text),'')});
+      if(!(meta.files||[]).length&&isTextPost(meta.text))await saveTextPost(meta.text,meta.title);
+      else if(u)await saveUrl(u,'inbox');else if(!(meta.files||[]).length&&meta.text)await saveTextPost(meta.text,meta.title);
       did=true}
     await caches.delete('sambh-share')}catch(e){toast('Share failed: '+e.message)}}
   const add=p.get('url')||p.get('add')||extractUrls(p.get('text')||'')[0];if(add){try{await saveUrl(add,'inbox')}catch(e){toast(e.message)}did=true}
@@ -1347,7 +1376,8 @@ let READY=false;const READYQ=[];
 window.sambhShared=function(o){const run=async()=>{try{
   for(const f of(o.files||[])){try{const r=await fetch(f.url);const b=await r.blob();await importFile(new File([b],f.name||'shared',{type:f.type||b.type}))}catch(e){toast(`${f.name}: ${e.message}`,{ms:6000})}}
   const t=[o.text,o.subject].filter(Boolean).join(' ');const u=extractUrls(t)[0];
-  if(u){await saveUrl(u,'inbox');console.log('SambhShared: saved '+u)}else if(!(o.files||[]).length&&t.trim())await createLocalDoc({type:'note',title:(o.subject||t).slice(0,60),html:sanitize(md2html(t),'')});
+  if(!(o.files||[]).length&&isTextPost(o.text))await saveTextPost(o.text,o.subject);
+  else if(u){await saveUrl(u,'inbox');console.log('SambhShared: saved '+u)}else if(!(o.files||[]).length&&t.trim())await saveTextPost(t,o.subject);
   if(CUR)await closeReader();S.libLoc='inbox';saveS();if(VIEW!=='lib')setView('lib');else render()}catch(e){toast(e.message)}};
   READY?run():READYQ.push(run)};
 (async()=>{
