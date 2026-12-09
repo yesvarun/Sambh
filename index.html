@@ -151,6 +151,9 @@ mark.flash{outline:2px solid var(--accent);outline-offset:2px}
 #pdfov{position:fixed;inset:0;z-index:30;background:#3a3a3a;overflow-y:auto}
 #pdfov header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:6px;padding:calc(env(safe-area-inset-top) + 6px) 8px 6px;background:rgba(20,20,20,.92);color:#eee}
 #pdfov .pages{display:flex;flex-direction:column;align-items:center;gap:10px;padding:10px 0 40px}
+#pdfov .clipimgs{overflow-x:auto;align-items:flex-start}
+#pdfov .clipimgs img{width:100%;max-width:1000px;margin:0 auto;display:block;background:#fff}
+#pdfov .clipimgs img.zoom{width:250%;max-width:none}
 #pdfov canvas{background:#fff;max-width:100%;box-shadow:0 2px 8px rgba(0,0,0,.4)}
 
 #scrim{position:fixed;inset:0;background:rgba(0,0,0,.38);z-index:40;opacity:0;pointer-events:none;transition:opacity .2s}
@@ -209,7 +212,7 @@ iframe.kosh{flex:1;width:100%;border:1px solid var(--line);border-radius:14px;ba
   <div id="searchRow" class="hidden"><input id="q" type="search" placeholder="Search titles, sites, #tags, full text" autocomplete="off"></div>
   <div class="chips" id="libChips"></div>
   <div class="subbar">
-    <select id="libType"><option value="all">All types</option><option value="article">Articles</option><option value="pdf">PDFs</option><option value="epub">Books</option><option value="note">Notes</option></select>
+    <select id="libType"><option value="all">All types</option><option value="article">Articles</option><option value="pdf">PDFs</option><option value="epub">Books</option><option value="clip">Clippings</option><option value="note">Notes</option></select>
     <select id="libSort"><option value="new">Newest</option><option value="old">Oldest</option><option value="short">Shortest</option><option value="long">Longest</option><option value="progress">Most read</option></select>
     <span id="libCount" class="grow right"></span>
   </div>
@@ -278,7 +281,7 @@ iframe.kosh{flex:1;width:100%;border:1px solid var(--line);border-radius:14px;ba
 
 <script>
 'use strict';
-const VERSION='1.4.0';
+const VERSION='1.5.0';
 // Inside the Android app everything (libraries, Kosh) is bundled and served locally
 const APP=location.hostname==='appassets.androidplatform.net';
 const READABILITY=APP?'lib/Readability.js':'https://cdn.jsdelivr.net/npm/@mozilla/readability@0.5.0/Readability.js';
@@ -296,7 +299,7 @@ const debounce=(f,ms)=>{let t;return(...a)=>{clearTimeout(t);t=setTimeout(()=>f(
 const host=u=>{try{return new URL(u).hostname.replace(/^www\./,'')}catch{return ''}};
 const readMins=w=>Math.max(1,Math.round((w||0)/230));
 const stripTags=s=>String(s||'').replace(/<[^>]*>/g,' ').replace(/&nbsp;/g,' ').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#0?39;|&apos;/g,"'").replace(/\s+/g,' ').trim();
-const TYPE={article:'Article',pdf:'PDF',epub:'Book',note:'Note'};
+const TYPE={article:'Article',pdf:'PDF',epub:'Book',note:'Note',clip:'Clipping'};
 const HLC=['yellow','green','blue','pink'];
 function fmtDate(t){if(!t)return'';const d=new Date(t);if(isNaN(d))return'';const diff=(Date.now()-d)/36e5;
   if(diff>=0&&diff<1)return Math.max(1,Math.round(diff*60))+'m ago';if(diff>=0&&diff<24)return Math.round(diff)+'h ago';if(diff>=0&&diff<24*7)return Math.round(diff/24)+'d ago';
@@ -764,11 +767,66 @@ async function importFile(file){
   if(ext==='pdf'||type==='application/pdf')return importPdf(file);
   if(ext==='epub'||type==='application/epub+zip')return importEpub(file);
   if(ext==='opml')return importOPML(await file.text());
+  if(isImageFile(file))return importImages([file]);
   const text=await file.text();let html,title=name.replace(/\.[^.]+$/,'');
   if(/^html?$/.test(ext)||type==='text/html'){const doc=new DOMParser().parseFromString(text,'text/html');const x=extract(doc,'');html=x.html;title=x.title||title}
   else{html=sanitize(md2html(text),'');const h=text.match(/^\s*#\s+(.+)$/m);if(h&&text.trimStart().startsWith('#'))title=h[1].trim()}
   return createLocalDoc({type:'note',title,html});
 }
+
+/* ---------- newspaper clippings (JPEG/PNG photos) → readable news ---------- */
+const isImageFile=f=>/^image\//.test(f.type||'')||/\.(jpe?g|png|webp|gif|bmp|heic|heif)$/i.test(f.name||'');
+async function shrinkImage(file,max,q){
+  let bm;try{bm=await createImageBitmap(file,{imageOrientation:'from-image'})}catch{bm=await createImageBitmap(file)}
+  const sc=Math.min(1,max/Math.max(bm.width,bm.height)),w=Math.round(bm.width*sc),h=Math.round(bm.height*sc);
+  const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,w,h);g.drawImage(bm,0,0,w,h);
+  return new Promise((res,rej)=>c.toBlob(b=>b?res(b):rej(new Error('Could not read image')),'image/jpeg',q))}
+const blobB64=b=>new Promise((res,rej)=>{const fr=new FileReader();fr.onload=()=>res(String(fr.result).split(',')[1]);fr.onerror=()=>rej(fr.error);fr.readAsDataURL(b)});
+const CLIP_SYS='You are a meticulous newspaper transcriber and proofreader. You read photos of printed newspaper clippings in English, Punjabi (Gurmukhi) and Hindi (Devanagari) and return their text exactly, cleanly laid out.';
+const CLIP_PROMPT=`These image(s) are photos or scans of newspaper clipping(s). Transcribe the news so it can be read comfortably on a phone.
+Rules:
+- Find every distinct news story in the image(s). If a story continues across images or columns, join it into ONE article in the correct reading order. Unrelated stories become separate articles.
+- Skip advertisements, page numbers, running headers/footers, photo credits, and fragments of neighbouring stories that are cut off (only a few lines visible).
+- Transcribe faithfully in the ORIGINAL language and script (Punjabi in Gurmukhi, Hindi in Devanagari, English as printed). Do NOT translate, summarise, shorten or add anything.
+- Proofread: fix obvious misreadings, rejoin words hyphenated across line ends, join broken lines into proper paragraphs, and keep the original paragraph breaks.
+- Headline → "title". Sub-headline/strapline → "subtitle". Reporter name / place-dateline → "byline". Photo captions → "captions".
+- In "body" use plain paragraphs separated by a blank line; use "### " only for sub-headings printed inside the story.
+Return only JSON: {"articles":[{"title":"","subtitle":"","byline":"","source":"newspaper name if printed, else empty","date":"publication date if printed as YYYY-MM-DD, else empty","language":"en|pa|hi|other","captions":[""],"body":""}]}`;
+function parseJsonLoose(t){t=String(t||'').trim().replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/,'');try{return JSON.parse(t)}catch{}const a=t.indexOf('{'),b=t.lastIndexOf('}');if(a>=0&&b>a)return JSON.parse(t.slice(a,b+1));throw new Error('Could not understand the AI reply')}
+function clipHtml(a){let h='';if(a.subtitle)h+=`<p><strong>${esc(a.subtitle)}</strong></p>`;if(a.byline)h+=`<p><em>${esc(a.byline)}</em></p>`;
+  h+=sanitize(md2html(a.body||''),'');const caps=(a.captions||[]).filter(c=>c&&c.trim());if(caps.length)h+='<hr>'+caps.map(c=>`<p><small>📷 ${esc(c)}</small></p>`).join('');return h}
+async function importImages(files){
+  files=files.filter(isImageFile).slice(0,10);if(!files.length)return;
+  const big=[],thumbs=[];
+  for(const f of files){try{big.push(await shrinkImage(f,2400,.86));thumbs.push(await blobB64(await shrinkImage(f,320,.7)))}catch(e){toast(`${f.name||'image'}: ${e.message}`,{ms:6000})}}
+  if(!big.length)return;
+  const d={id:uid(),type:'clip',location:'inbox',url:'',title:files.length>1?`Clipping (${big.length} photos)`:'Clipping',site:'Clipping',tags:[],createdAt:Date.now(),savedAt:Date.now(),status:'pending',image:'data:image/jpeg;base64,'+thumbs[0]};
+  await DB.put('files',{id:d.id,images:big});await saveDoc(d);render();
+  toast(S.aiKey?'Reading the clipping…':'Saved — add your Gemini key in Settings to read clippings',{ms:S.aiKey?4000:7000});
+  await processClip(d);return d}
+async function processClip(d){
+  const f=await DB.get('files',d.id);const imgs=(f&&f.images)||[];if(!imgs.length){d.status='error';d.error='Original photo not stored';await saveDoc(d);render();return}
+  d.status='pending';delete d.error;await saveDoc(d);render();if(CUR===d)renderReader();
+  try{
+    const enc=[];for(const b of imgs)enc.push({mime:'image/jpeg',b64:await blobB64(b)});
+    const j=parseJsonLoose(await ai(CLIP_SYS,CLIP_PROMPT,16000,{images:enc,json:true,timeout:240000}));
+    const arts=(j.articles||[]).filter(a=>a&&((a.body||'').trim().length>20||(a.title||'').trim()));
+    if(!arts.length)throw new Error('No readable news found in the photo');
+    const thumb=d.image;
+    for(let i=0;i<arts.length;i++){const a=arts[i];const doc=i===0?d:{id:uid(),type:'clip',location:d.location,url:'',tags:[...(d.tags||[])],createdAt:Date.now(),savedAt:d.savedAt-i,image:thumb};
+      doc.title=(a.title||'').trim()||((a.body||'').trim().split(/[।.\n]/)[0]||'Clipping').slice(0,90);
+      doc.site=(a.source||'').trim()||'Clipping';doc.author=(a.byline||'').trim().slice(0,120);
+      if(a.date){const t=new Date(a.date).getTime();if(t)doc.published=t}
+      doc.excerpt=stripTags((a.body||'').split(/\n\s*\n/).find(p=>p.trim().length>30)||a.body||'').replace(/^#+\s*/,'').slice(0,260);await storeContent(doc,{html:clipHtml(a),title:doc.title});doc.image=thumb;doc.status='ok';delete doc.error;
+      if(i>0)await DB.put('files',{id:doc.id,images:imgs});await saveDoc(doc)}
+    toast(arts.length>1?`${arts.length} news stories read from the clipping`:'Clipping ready to read');
+  }catch(e){d.status='error';d.error=e.message;await saveDoc(d);toast('Clipping: '+e.message,{ms:7000})}
+  render();if(CUR===d)renderReader()}
+async function openClipImages(d){const f=await DB.get('files',d.id);const imgs=(f&&f.images)||[];if(!imgs.length)return toast('Original photo not stored');
+  const urls=imgs.map(b=>URL.createObjectURL(b));const ov=$('#pdfov');
+  ov.innerHTML=`<header><button class="ibtn" id="pvBack">${ic('back')}</button><div class="grow" style="font-size:14px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${esc(d.title)}</div><span class="small">Tap to zoom</span></header><div class="pages clipimgs">${urls.map(u=>`<img src="${u}" alt="">`).join('')}</div>`;
+  ov.classList.remove('hidden');pushLayer('pdf',()=>{ov.classList.add('hidden');ov.innerHTML='';urls.forEach(u=>URL.revokeObjectURL(u))});
+  $('#pvBack').onclick=()=>closeLayer('pdf');$('.clipimgs',ov).onclick=e=>{if(e.target.tagName==='IMG')e.target.classList.toggle('zoom')}}
 
 /* ---------- feeds ---------- */
 const looksFeed=t=>/<(rss|feed|rdf:RDF)[\s>]/i.test(String(t).slice(0,3000));
@@ -840,16 +898,17 @@ function exportOPML(){download('sambh-feeds.opml',`<?xml version="1.0" encoding=
 
 /* ---------- AI (Ghostreader) ---------- */
 const AI_SYS='You are Ghostreader, a concise reading assistant inside a read-later app. Ground answers in the document provided; say so if it does not cover the question. Use light Markdown (short paragraphs, bullets when useful). Answer in the language the user asks for; otherwise in the language of the question.';
-async function ai(system,prompt,max=1200){
+async function ai(system,prompt,max=1200,opt={}){
+  const imgs=opt.images||[];
   if(!S.aiKey)throw new Error('Add a Gemini or Anthropic API key in Settings → Ghostreader');
   if(S.aiProvider==='anthropic'){
     const r=await fetchT('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':S.aiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-      body:JSON.stringify({model:S.aiModel||'claude-haiku-5-5',max_tokens:max,system,messages:[{role:'user',content:prompt}]})},120000);
+      body:JSON.stringify({model:S.aiModel||'claude-haiku-5-5',max_tokens:max,system,messages:[{role:'user',content:imgs.length?[...imgs.map(i=>({type:'image',source:{type:'base64',media_type:i.mime,data:i.b64}})),{type:'text',text:prompt}]:prompt}]})},opt.timeout||120000);
     const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error((j.error&&j.error.message)||'Anthropic API '+r.status);
     return(j.content||[]).filter(c=>c.type==='text').map(c=>c.text).join('')}
   const model=(S.aiModel||'gemini-flash-latest').replace(/^models\//,'');
   const r=await fetchT(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(S.aiKey)}`,{method:'POST',headers:{'content-type':'application/json'},
-    body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents:[{role:'user',parts:[{text:prompt}]}],generationConfig:{temperature:.3,maxOutputTokens:max*4}})},120000);
+    body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents:[{role:'user',parts:[...imgs.map(i=>({inline_data:{mime_type:i.mime,data:i.b64}})),{text:prompt}]}],generationConfig:{temperature:opt.json?.1:.3,maxOutputTokens:opt.json?Math.max(max,16000):max*4,...(opt.json?{responseMimeType:'application/json'}:{})}})},opt.timeout||120000);
   const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error((j.error&&j.error.message)||'Gemini API '+r.status);
   const c=j.candidates&&j.candidates[0];const t=((c&&c.content&&c.content.parts)||[]).map(p=>p.text||'').join('');
   if(!t)throw new Error('Empty reply ('+((c&&c.finishReason)||(j.promptFeedback&&j.promptFeedback.blockReason)||'unknown')+')');return t}
@@ -1025,7 +1084,7 @@ function tagSheet(d){const all=[...new Set(DOCS.flatMap(x=>x.tags||[]))].sort();
     $('#tAdd',sh).onclick=add;$('#tIn',sh).onkeydown=e=>{if(e.key==='Enter')add()}})}
 
 /* ---------- add sheet ---------- */
-function addSheet(tab){tab=tab||(VIEW==='feed'?'feed':'link');const T={link:'Link',feed:'Feed',file:'File',paste:'Text'};
+function addSheet(tab){tab=tab||(VIEW==='feed'?'feed':'link');const T={link:'Link',photo:'Photo',file:'File',feed:'Feed',paste:'Text'};
   openSheet(`<h3>Add to Sambh</h3><div class="seg full" id="aTabs">${Object.entries(T).map(([k,v])=>`<button data-v="${k}" class="${k===tab?'on':''}">${v}</button>`).join('')}</div><div id="aBody"></div>`,sh=>{
     const body=$('#aBody',sh);
     const draw=t=>{
@@ -1034,14 +1093,20 @@ function addSheet(tab){tab=tab||(VIEW==='feed'?'feed':'link');const T={link:'Lin
           const urls=[...new Set(extractUrls(raw))];if(!urls.length)return toast(raw.trim()?'Too short for an article — paste the whole post':'No link found');await closeSheet();for(const u of urls)await saveUrl(u,loc,urls.length>1);if(urls.length>1)toast(`Saving ${urls.length} links`);if(VIEW!=='lib')setView('lib');S.libLoc=loc;saveS();render()};
         $('#aIn',sh).onclick=()=>go('inbox');$('#aLater',sh).onclick=()=>go('later');
         $('#aClip',sh).onclick=async()=>{try{$('#aUrl',sh).value=await navigator.clipboard.readText()}catch{toast('Clipboard not available — long-press to paste')}};setTimeout(()=>$('#aUrl',sh).focus(),250)}
+      else if(t==='photo'){body.innerHTML=`<div class="row" style="flex-wrap:nowrap"><label class="drop grow">${ic('file')}<br>Choose newspaper clippings<br><small>JPEG / PNG · several photos of one story are joined</small><input type="file" multiple hidden id="aImg" accept="image/*"></label>
+          <label class="drop" style="flex:none;width:34%">📷<br>Camera<input type="file" hidden id="aCam" accept="image/*" capture="environment"></label></div>
+          <p class="small muted">Gemini reads the news in its original language (Punjabi, Hindi or English) and proofreads it into clean paragraphs. One AI call per batch. ${S.aiKey?'':'<b class="err">Add your Gemini key in Settings → Ghostreader first.</b>'}</p>`;
+        const pick=async e=>{const fs=[...e.target.files];if(!fs.length)return;await closeSheet();if(VIEW!=='lib')setView('lib');S.libLoc='inbox';saveS();render();try{await importImages(fs)}catch(err){toast(err.message,{ms:6000})}};
+        $('#aImg',sh).onchange=pick;$('#aCam',sh).onchange=pick}
       else if(t==='feed'){body.innerHTML=`<input id="aFeed" type="url" placeholder="Site, blog or RSS address" autocapitalize="none"><div class="hint muted small" style="margin:6px 0">Works with blogs, Substack, Medium, YouTube channels, news sites — anything with RSS/Atom.</div><div class="row"><label class="btn sec">Import OPML<input type="file" accept=".opml,.xml,text/xml,text/x-opml" hidden id="aOpml"></label><span class="grow"></span><button class="btn" id="aSub">Subscribe</button></div><p id="aFs" class="small muted"></p>`;
         const sub=async()=>{const v=$('#aFeed',sh).value.trim();if(!v)return;const b=$('#aSub',sh);b.disabled=true;$('#aFs',sh).innerHTML='<span class="spin"></span> Looking for the feed…';
           try{const{f,n}=await addFeed(v);await closeSheet();S.feedSel=f.id;saveS();setView('feed');toast(`Subscribed to ${f.title} · ${n} items`)}catch(e){$('#aFs',sh).innerHTML=`<span class="err">${esc(e.message)}</span>`;b.disabled=false}};
         $('#aSub',sh).onclick=sub;$('#aFeed',sh).onkeydown=e=>{if(e.key==='Enter')sub()};
         $('#aOpml',sh).onchange=async e=>{const f=e.target.files[0];if(!f)return;await closeSheet();importOPML(await f.text())};setTimeout(()=>$('#aFeed',sh).focus(),250)}
-      else if(t==='file'){body.innerHTML=`<label class="drop">${ic('file')}<br>Choose PDF, EPUB, HTML, Markdown or text files<input type="file" multiple hidden id="aFile" accept=".pdf,.epub,.html,.htm,.md,.markdown,.txt,.opml,application/pdf,application/epub+zip,text/*"></label><p class="small muted">PDFs are reflowed into readable text; the original pages stay viewable. Books with images can take a moment.</p>`;
+      else if(t==='file'){body.innerHTML=`<label class="drop">${ic('file')}<br>Choose PDF, EPUB, HTML, Markdown or text files<input type="file" multiple hidden id="aFile" accept=".pdf,.epub,.html,.htm,.md,.markdown,.txt,.opml,.jpg,.jpeg,.png,.webp,application/pdf,application/epub+zip,text/*,image/*"></label><p class="small muted">PDFs are reflowed into readable text; the original pages stay viewable. Books with images can take a moment.</p>`;
         $('#aFile',sh).onchange=async e=>{const fs=[...e.target.files];if(!fs.length)return;await closeSheet();if(VIEW!=='lib')setView('lib');S.libLoc='inbox';saveS();render();
-          for(const f of fs){try{await importFile(f)}catch(err){toast(`${f.name}: ${err.message}`,{ms:6000})}}}}
+          const im=fs.filter(isImageFile);if(im.length)importImages(im).catch(err=>toast(err.message,{ms:6000}));
+          for(const f of fs.filter(f=>!isImageFile(f))){try{await importFile(f)}catch(err){toast(`${f.name}: ${err.message}`,{ms:6000})}}}}
       else{body.innerHTML=`<input id="aT" placeholder="Title (optional)"><textarea id="aX" rows="8" placeholder="Paste a post or write text (Markdown works)"></textarea><div class="row" style="margin-top:8px"><button class="btn sec" id="aXClip">${ic('copy','sm')} Paste</button><span class="grow"></span><button class="btn" id="aSave">Save</button></div>`;
         $('#aXClip',sh).onclick=async()=>{try{$('#aX',sh).value=await navigator.clipboard.readText()}catch{toast('Clipboard not available — long-press to paste')}};
         $('#aSave',sh).onclick=async()=>{const x=$('#aX',sh).value.trim();if(!x)return;const t=$('#aT',sh).value.trim();await closeSheet();saveTextPost(x,t)}}};
@@ -1069,7 +1134,7 @@ function closeReaderNow(){saveProgress(true);TTS.stop();hideSelBar();$('#reader'
 const closeReader=()=>closeLayer('reader');
 function renderHead(){const d=CUR;$('#rTitle').textContent=d.title;
   $('#rhead').innerHTML=`<h1 class="dtitle">${esc(d.title||'Untitled')}</h1><div class="dmeta">${[d.url?`<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.site||host(d.url))}</a>`:esc(d.site||''),d.author&&esc(d.author),d.published&&fmtDate(d.published),d.words&&readMins(d.words)+' min read'].filter(Boolean).join(' · ')}</div>`}
-function leadImage(d){if(!d.image||/^data:/.test(d.image)||d.type==='pdf'||d.type==='note'||d.type==='epub')return'';
+function leadImage(d){if(!d.image||/^data:/.test(d.image)||d.type==='pdf'||d.type==='note'||d.type==='epub'||d.type==='clip')return'';
   const b=$('#body');const first=[...b.querySelectorAll('p,img,figure,h2,h3,li')].slice(0,4);const key=s=>String(s||'').split('?')[0].replace(/^https?:\/\//,'');
   if(first.some(e=>e.tagName==='IMG'||e.tagName==='FIGURE'||e.querySelector('img')))return'';if([...b.querySelectorAll('img')].some(i=>key(i.getAttribute('src'))===key(d.image)))return'';
   return`<img class="lead" src="${esc(d.image)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">`}
@@ -1080,7 +1145,9 @@ async function renderReader(opt={}){
   const c=await DB.get('content',d.id);if(CUR!==d)return;
   const body=$('#body'),stat=$('#rstat');stat.innerHTML='';
   body.innerHTML=c?c.html:'';
-  if(!c){stat.innerHTML=d.status==='error'?`<div class="banner">Couldn't fetch this article.<br><small>${esc(d.error||'')}</small><div class="row"><button class="btn" data-x="retry">Retry</button>${d.url?`<a class="btn sec" href="${esc(d.url)}" target="_blank" rel="noopener">Open original</a>`:''}</div></div>`:`<div class="banner"><span class="spin"></span> Fetching the article…</div>`;if(d.status!=='pending'&&d.url&&d.status!=='error')enqueue(d.id)}
+  if(!c&&d.type==='clip'){stat.innerHTML=d.status==='error'?`<div class="banner">Couldn't read this clipping.<br><small>${esc(d.error||'')}</small><div class="row"><button class="btn" data-x="retry">Try again</button><button class="btn sec" data-x="photo">Original photo</button></div></div>`
+    :`<div class="banner"><span class="spin"></span> Reading the clipping with ${S.aiProvider==='anthropic'?'Claude':'Gemini'}…<div class="row"><button class="btn sec" data-x="photo">Original photo</button></div></div>`}
+  else if(!c){stat.innerHTML=d.status==='error'?`<div class="banner">Couldn't fetch this article.<br><small>${esc(d.error||'')}</small><div class="row"><button class="btn" data-x="retry">Retry</button>${d.url?`<a class="btn sec" href="${esc(d.url)}" target="_blank" rel="noopener">Open original</a>`:''}</div></div>`:`<div class="banner"><span class="spin"></span> Fetching the article…</div>`;if(d.status!=='pending'&&d.url&&d.status!=='error')enqueue(d.id)}
   else if(d.partial&&d.url){if(d.status!=='pending'&&d.status!=='error'){stat.innerHTML='<div class="banner"><span class="spin"></span> Loading the full article…</div>';enqueue(d.id)}
     else if(d.status==='error')stat.innerHTML=`<div class="banner">Showing the feed preview — full article couldn't be fetched. <a href="${esc(d.url)}" target="_blank" rel="noopener">Open original</a></div>`}
   $('#rfoot').innerHTML=c?`<div class="endrow"><button class="btn" data-x="archive">${ic('check','sm')} ${d.location==='archive'?'Done':'Archive'}</button>${d.url?`<button class="btn sec" data-x="orig">${ic('ext','sm')} Original</button>`:''}</div>`:'';
@@ -1116,6 +1183,8 @@ function readerMenu(){const d=CUR;if(!d)return;actionSheet('',[
   {icon:'list',label:'Contents',fn:tocSheet},
   {icon:'spark',label:d.summary?'Re-summarise':'Summarise',fn:()=>{$('#rscroll').scrollTop=0;summarize(true)}},
   d.type==='pdf'&&{icon:'file',label:'Original pages',fn:()=>openPdfPages(d)},
+  d.type==='clip'&&{icon:'file',label:'Original photo',fn:()=>openClipImages(d)},
+  d.type==='clip'&&{icon:'refresh',label:'Read the photo again',fn:()=>processClip(d)},
   d.url&&{icon:'ext',label:'Open original',fn:()=>open(d.url,'_blank','noopener')},
   {icon:'share',label:'Share',fn:()=>shareDoc(d)},
   {icon:'note',label:'Rename',fn:()=>renameDoc(d)},
@@ -1325,8 +1394,10 @@ async function handleLaunch(){
   const p=new URLSearchParams(location.search);let did=false;
   if(p.has('share')&&'caches' in window){try{const c=await caches.open('sambh-share');const m=await c.match('__share/meta');
     if(m){const meta=await m.json();
-      for(const i of meta.files||[]){const r=await c.match('__share/'+i);if(!r)continue;const b=await r.blob();const name=decodeURIComponent(r.headers.get('x-name')||'shared');
-        try{await importFile(new File([b],name,{type:b.type}))}catch(e){toast(`${name}: ${e.message}`,{ms:6000})}}
+      const imgs=[];
+      for(const i of meta.files||[]){const r=await c.match('__share/'+i);if(!r)continue;const b=await r.blob();const name=decodeURIComponent(r.headers.get('x-name')||'shared');const f=new File([b],name,{type:b.type});
+        if(isImageFile(f)){imgs.push(f);continue}try{await importFile(f)}catch(e){toast(`${name}: ${e.message}`,{ms:6000})}}
+      if(imgs.length)importImages(imgs).catch(e=>toast(e.message,{ms:6000}));
       const u=extractUrls(meta.url)[0]||extractUrls(meta.text)[0]||extractUrls(meta.title)[0];
       if(!(meta.files||[]).length&&isTextPost(meta.text))await saveTextPost(meta.text,meta.title);
       else if(u)await saveUrl(u,'inbox');else if(!(meta.files||[]).length&&meta.text)await saveTextPost(meta.text,meta.title);
@@ -1362,7 +1433,7 @@ function wire(){
   $('#body').addEventListener('error',e=>{const t=e.target;if(t.tagName==='IMG')(t.closest('figure')||t).style.display='none'},true);
   $('#rbot').onclick=e=>{const b=e.target.closest('[data-r]');if(b)readerAct(b.dataset.r)};
   $('#rart').addEventListener('click',e=>{
-    const x=e.target.closest('[data-x]');if(x){const d=CUR;if(x.dataset.x==='retry'){d.status='';enqueue(d.id);renderReader()}else if(x.dataset.x==='archive')readerAct('archive');else if(x.dataset.x==='orig')open(d.url,'_blank','noopener');return}
+    const x=e.target.closest('[data-x]');if(x){const d=CUR;if(x.dataset.x==='retry'){if(d.type==='clip'){processClip(d);return}d.status='';enqueue(d.id);renderReader()}else if(x.dataset.x==='photo')openClipImages(d);else if(x.dataset.x==='archive')readerAct('archive');else if(x.dataset.x==='orig')open(d.url,'_blank','noopener');return}
     const m=e.target.closest('mark.hl');if(m&&getSelection().isCollapsed){const h=HLS.find(z=>z.id===m.dataset.hid);if(h){e.preventDefault();hlSheet(h)}return}
     if(e.target.closest('a,button,summary,input'))return;if(!getSelection().isCollapsed)return;
     if(e.target.closest('#body'))$('#reader').classList.toggle('hideui')});
@@ -1374,7 +1445,9 @@ function wire(){
 }
 let READY=false;const READYQ=[];
 window.sambhShared=function(o){const run=async()=>{try{
-  for(const f of(o.files||[])){try{const r=await fetch(f.url);const b=await r.blob();await importFile(new File([b],f.name||'shared',{type:f.type||b.type}))}catch(e){toast(`${f.name}: ${e.message}`,{ms:6000})}}
+  const imgs=[];
+  for(const f of(o.files||[])){try{const r=await fetch(f.url);const b=await r.blob();const file=new File([b],f.name||'shared',{type:f.type||b.type});if(isImageFile(file)){imgs.push(file);continue}await importFile(file)}catch(e){toast(`${f.name}: ${e.message}`,{ms:6000})}}
+  if(imgs.length){importImages(imgs).catch(e=>toast(e.message,{ms:6000}));console.log('SambhShared: images '+imgs.length)}
   const t=[o.text,o.subject].filter(Boolean).join(' ');const u=extractUrls(t)[0];
   if(!(o.files||[]).length&&isTextPost(o.text))await saveTextPost(o.text,o.subject);
   else if(u){await saveUrl(u,'inbox');console.log('SambhShared: saved '+u)}else if(!(o.files||[]).length&&t.trim())await saveTextPost(t,o.subject);

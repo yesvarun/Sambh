@@ -47,6 +47,7 @@
                 <data android:mimeType="application/epub+zip" />
                 <data android:mimeType="text/html" />
                 <data android:mimeType="text/markdown" />
+                <data android:mimeType="image/*" />
             </intent-filter>
             <intent-filter android:label="Read in Sambh">
                 <action android:name="android.intent.action.VIEW" />

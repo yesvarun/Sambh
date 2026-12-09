@@ -25,7 +25,7 @@
       "files": [
         {
           "name": "files",
-          "accept": ["application/pdf", ".pdf", "application/epub+zip", ".epub", "text/html", ".html", "text/plain", ".txt", "text/markdown", ".md"]
+          "accept": ["application/pdf", ".pdf", "application/epub+zip", ".epub", "text/html", ".html", "text/plain", ".txt", "text/markdown", ".md", "image/*", "image/jpeg", "image/png", "image/webp", ".jpg", ".jpeg", ".png"]
         }
       ]
     }
