@@ -281,7 +281,7 @@ iframe.kosh{flex:1;width:100%;border:1px solid var(--line);border-radius:14px;ba
 
 <script>
 'use strict';
-const VERSION='1.5.0';
+const VERSION='1.6.0';
 // Inside the Android app everything (libraries, Kosh) is bundled and served locally
 const APP=location.hostname==='appassets.androidplatform.net';
 const READABILITY=APP?'lib/Readability.js':'https://cdn.jsdelivr.net/npm/@mozilla/readability@0.5.0/Readability.js';
@@ -341,7 +341,7 @@ const ic=(n,c='')=>`<svg class="ic ${c}" viewBox="0 0 24 24" aria-hidden="true">
 
 /* ---------- settings ---------- */
 const DEF={theme:'auto',font:'serif',size:19,lh:1.65,width:680,justify:false,noImages:false,hlColor:'yellow',
-  aiProvider:'gemini',koshUrl:'',aiKey:'',aiModel:'',jinaKey:'',proxy:'',ttsRate:1,ttsVoice:'',
+  aiProvider:'gemini',clipProof:true,koshUrl:'',aiKey:'',aiModel:'',jinaKey:'',proxy:'',ttsRate:1,ttsVoice:'',
   autoRefresh:true,lastFeedRefresh:0,libLoc:'inbox',libType:'all',libSort:'new',feedSel:'all',feedUnseen:true};
 let S={...DEF};try{Object.assign(S,JSON.parse(localStorage.getItem('sambh.s')||'{}'))}catch{}
 const saveS=()=>localStorage.setItem('sambh.s',JSON.stringify(S));
@@ -792,6 +792,14 @@ Rules:
 - Headline → "title". Sub-headline/strapline → "subtitle". Reporter name / place-dateline → "byline". Photo captions → "captions".
 - In "body" use plain paragraphs separated by a blank line; use "### " only for sub-headings printed inside the story.
 Return only JSON: {"articles":[{"title":"","subtitle":"","byline":"","source":"newspaper name if printed, else empty","date":"publication date if printed as YYYY-MM-DD, else empty","language":"en|pa|hi|other","captions":[""],"body":""}]}`;
+const PROOF_SYS='You are a senior newspaper proofreader fluent in Punjabi (Gurmukhi), Hindi (Devanagari) and English. You correct transcription and spelling errors precisely and never rewrite, translate or summarise.';
+const PROOF_RULES=`Proofreading rules:
+- Correct every spelling mistake, matching what is printed: wrong/missing vowel signs (matras), nukta (ਸ਼ ਖ਼ ਗ਼ ਜ਼ ਫ਼ ਲ਼ / क़ ख़ ग़ ज़ फ़), tippi, bindi and addak in Gurmukhi, anusvara/chandrabindu and halant/conjuncts in Devanagari, and look-alike letters confused by OCR (e.g. ਬ/ਥ, ਸ/ਮ, ਘ/ਧ, ਚ/ਢ, ਰ/ਗ; ब/व, घ/ध, म/भ, ष/प, रु/रू; rn/m, l/I, 0/O).
+- Fix punctuation (। danda for Punjabi/Hindi sentence ends, commas, quotation marks), spacing, words wrongly split or joined, and broken hyphenation.
+- Check names of people and places, numbers, dates, amounts and units against the image.
+- Restore words or lines that are missing or garbled; remove anything that is not part of the story (ads, neighbouring stories, page headers, stray characters).
+- English: fix spelling and obvious typos only.
+- Keep the original language, script and wording. Do NOT translate, summarise, shorten or change the style. Keep paragraph breaks.`;
 function parseJsonLoose(t){t=String(t||'').trim().replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/,'');try{return JSON.parse(t)}catch{}const a=t.indexOf('{'),b=t.lastIndexOf('}');if(a>=0&&b>a)return JSON.parse(t.slice(a,b+1));throw new Error('Could not understand the AI reply')}
 function clipHtml(a){let h='';if(a.subtitle)h+=`<p><strong>${esc(a.subtitle)}</strong></p>`;if(a.byline)h+=`<p><em>${esc(a.byline)}</em></p>`;
   h+=sanitize(md2html(a.body||''),'');const caps=(a.captions||[]).filter(c=>c&&c.trim());if(caps.length)h+='<hr>'+caps.map(c=>`<p><small>📷 ${esc(c)}</small></p>`).join('');return h}
@@ -809,7 +817,13 @@ async function processClip(d){
   d.status='pending';delete d.error;await saveDoc(d);render();if(CUR===d)renderReader();
   try{
     const enc=[];for(const b of imgs)enc.push({mime:'image/jpeg',b64:await blobB64(b)});
-    const j=parseJsonLoose(await ai(CLIP_SYS,CLIP_PROMPT,16000,{images:enc,json:true,timeout:240000}));
+    let j=parseJsonLoose(await ai(CLIP_SYS,CLIP_PROMPT,16000,{images:enc,json:true,timeout:240000}));
+    d.proofread=false;
+    if(S.clipProof!==false&&(j.articles||[]).length){
+      d.stage='proof';await saveDoc(d);if(CUR===d)renderReader();toast('Proofreading…',{ms:4000});
+      try{const p=parseJsonLoose(await ai(PROOF_SYS,`Below is a draft transcription (JSON) of the newspaper clipping(s) in the attached image(s). Proofread it carefully against the images.\n${PROOF_RULES}\nReturn the SAME JSON structure ({"articles":[...]}, same fields, same number and order of articles unless the draft wrongly merged or split stories) with corrected values only.\n\nDRAFT:\n${JSON.stringify(j)}`,16000,{images:enc,json:true,timeout:240000}));
+        if((p.articles||[]).length&&p.articles.some(a=>(a.body||'').trim().length>20)){j=p;d.proofread=true}}catch(e){toast('Proofreading skipped: '+e.message,{ms:5000})}}
+    delete d.stage;
     const arts=(j.articles||[]).filter(a=>a&&((a.body||'').trim().length>20||(a.title||'').trim()));
     if(!arts.length)throw new Error('No readable news found in the photo');
     const thumb=d.image;
@@ -818,10 +832,21 @@ async function processClip(d){
       doc.site=(a.source||'').trim()||'Clipping';doc.author=(a.byline||'').trim().slice(0,120);
       if(a.date){const t=new Date(a.date).getTime();if(t)doc.published=t}
       doc.excerpt=stripTags((a.body||'').split(/\n\s*\n/).find(p=>p.trim().length>30)||a.body||'').replace(/^#+\s*/,'').slice(0,260);await storeContent(doc,{html:clipHtml(a),title:doc.title});doc.image=thumb;doc.status='ok';delete doc.error;
-      if(i>0)await DB.put('files',{id:doc.id,images:imgs});await saveDoc(doc)}
+      doc.proofread=!!d.proofread;if(i>0)await DB.put('files',{id:doc.id,images:imgs});await saveDoc(doc)}
     toast(arts.length>1?`${arts.length} news stories read from the clipping`:'Clipping ready to read');
   }catch(e){d.status='error';d.error=e.message;await saveDoc(d);toast('Clipping: '+e.message,{ms:7000})}
   render();if(CUR===d)renderReader()}
+async function proofreadDoc(d){
+  const c=await DB.get('content',d.id);if(!c)return toast('Nothing to proofread yet');
+  const text=htmlToText(c.html);if(text.length<20)return toast('Nothing to proofread');
+  if(!S.aiKey)return toast('Add your Gemini key in Settings → Ghostreader',{ms:6000});
+  toast('Proofreading…',{ms:30000});
+  try{const enc=[];if(d.type==='clip'){const f=await DB.get('files',d.id);for(const b of((f&&f.images)||[]))enc.push({mime:'image/jpeg',b64:await blobB64(b)})}
+    const p=parseJsonLoose(await ai(PROOF_SYS,`Proofread this ${d.type==='clip'?'newspaper story transcribed from the attached image(s); check it against the images':'text'}.\n${PROOF_RULES}\nReturn only JSON: {"title":"corrected title","body":"corrected full text, paragraphs separated by a blank line"}.\n\nTITLE: ${d.title}\n\nTEXT:\n${text.slice(0,60000)}`,16000,{images:enc,json:true,timeout:240000}));
+    const body=String(p.body||'').trim();if(body.length<text.length*.5)throw new Error('Proofread text came back incomplete — kept the original');
+    if(p.title&&p.title.trim())d.title=p.title.trim();
+    await storeContent(d,{html:sanitize(md2html(body),''),title:d.title});d.proofread=true;await saveDoc(d);render();if(CUR===d)renderReader({keepPos:true});toast('Proofread ✓')}
+  catch(e){toast(e.message,{ms:6000})}}
 async function openClipImages(d){const f=await DB.get('files',d.id);const imgs=(f&&f.images)||[];if(!imgs.length)return toast('Original photo not stored');
   const urls=imgs.map(b=>URL.createObjectURL(b));const ov=$('#pdfov');
   ov.innerHTML=`<header><button class="ibtn" id="pvBack">${ic('back')}</button><div class="grow" style="font-size:14px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${esc(d.title)}</div><span class="small">Tap to zoom</span></header><div class="pages clipimgs">${urls.map(u=>`<img src="${u}" alt="">`).join('')}</div>`;
@@ -1133,7 +1158,7 @@ async function openDoc(id,opt={}){
 function closeReaderNow(){saveProgress(true);TTS.stop();hideSelBar();$('#reader').classList.add('hidden');$('#body').innerHTML='';$('#rsum').innerHTML='';$('#rstat').innerHTML='';CUR=null;BLOCKS=[];document.body.classList.remove('reading');render()}
 const closeReader=()=>closeLayer('reader');
 function renderHead(){const d=CUR;$('#rTitle').textContent=d.title;
-  $('#rhead').innerHTML=`<h1 class="dtitle">${esc(d.title||'Untitled')}</h1><div class="dmeta">${[d.url?`<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.site||host(d.url))}</a>`:esc(d.site||''),d.author&&esc(d.author),d.published&&fmtDate(d.published),d.words&&readMins(d.words)+' min read'].filter(Boolean).join(' · ')}</div>`}
+  $('#rhead').innerHTML=`<h1 class="dtitle">${esc(d.title||'Untitled')}</h1><div class="dmeta">${[d.url?`<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.site||host(d.url))}</a>`:esc(d.site||''),d.author&&esc(d.author),d.published&&fmtDate(d.published),d.words&&readMins(d.words)+' min read',d.proofread&&'✓ Proofread'].filter(Boolean).join(' · ')}</div>`}
 function leadImage(d){if(!d.image||/^data:/.test(d.image)||d.type==='pdf'||d.type==='note'||d.type==='epub'||d.type==='clip')return'';
   const b=$('#body');const first=[...b.querySelectorAll('p,img,figure,h2,h3,li')].slice(0,4);const key=s=>String(s||'').split('?')[0].replace(/^https?:\/\//,'');
   if(first.some(e=>e.tagName==='IMG'||e.tagName==='FIGURE'||e.querySelector('img')))return'';if([...b.querySelectorAll('img')].some(i=>key(i.getAttribute('src'))===key(d.image)))return'';
@@ -1146,7 +1171,7 @@ async function renderReader(opt={}){
   const body=$('#body'),stat=$('#rstat');stat.innerHTML='';
   body.innerHTML=c?c.html:'';
   if(!c&&d.type==='clip'){stat.innerHTML=d.status==='error'?`<div class="banner">Couldn't read this clipping.<br><small>${esc(d.error||'')}</small><div class="row"><button class="btn" data-x="retry">Try again</button><button class="btn sec" data-x="photo">Original photo</button></div></div>`
-    :`<div class="banner"><span class="spin"></span> Reading the clipping with ${S.aiProvider==='anthropic'?'Claude':'Gemini'}…<div class="row"><button class="btn sec" data-x="photo">Original photo</button></div></div>`}
+    :`<div class="banner"><span class="spin"></span> ${d.stage==='proof'?'Proofreading the text':'Reading the clipping'} with ${S.aiProvider==='anthropic'?'Claude':'Gemini'}…<div class="row"><button class="btn sec" data-x="photo">Original photo</button></div></div>`}
   else if(!c){stat.innerHTML=d.status==='error'?`<div class="banner">Couldn't fetch this article.<br><small>${esc(d.error||'')}</small><div class="row"><button class="btn" data-x="retry">Retry</button>${d.url?`<a class="btn sec" href="${esc(d.url)}" target="_blank" rel="noopener">Open original</a>`:''}</div></div>`:`<div class="banner"><span class="spin"></span> Fetching the article…</div>`;if(d.status!=='pending'&&d.url&&d.status!=='error')enqueue(d.id)}
   else if(d.partial&&d.url){if(d.status!=='pending'&&d.status!=='error'){stat.innerHTML='<div class="banner"><span class="spin"></span> Loading the full article…</div>';enqueue(d.id)}
     else if(d.status==='error')stat.innerHTML=`<div class="banner">Showing the feed preview — full article couldn't be fetched. <a href="${esc(d.url)}" target="_blank" rel="noopener">Open original</a></div>`}
@@ -1185,6 +1210,7 @@ function readerMenu(){const d=CUR;if(!d)return;actionSheet('',[
   d.type==='pdf'&&{icon:'file',label:'Original pages',fn:()=>openPdfPages(d)},
   d.type==='clip'&&{icon:'file',label:'Original photo',fn:()=>openClipImages(d)},
   d.type==='clip'&&{icon:'refresh',label:'Read the photo again',fn:()=>processClip(d)},
+  (d.type==='clip'||d.type==='note')&&{icon:'check',label:d.proofread?'Proofread again':'Proofread text',fn:()=>proofreadDoc(d)},
   d.url&&{icon:'ext',label:'Open original',fn:()=>open(d.url,'_blank','noopener')},
   {icon:'share',label:'Share',fn:()=>shareDoc(d)},
   {icon:'note',label:'Rename',fn:()=>renameDoc(d)},
@@ -1354,6 +1380,8 @@ function renderSettings(){
     <div class="field col"><label>API key</label><input type="password" data-k="aiKey" value="${esc(S.aiKey)}" placeholder="${prov==='anthropic'?'sk-ant-…':'AIza…'}" autocomplete="off"></div>
     <div class="field col"><label>Model</label><input data-k="aiModel" value="${esc(S.aiModel)}" placeholder="${prov==='anthropic'?'claude-haiku-5-5':'gemini-flash-latest'}" list="mList" autocapitalize="none">
       <datalist id="mList">${(prov==='anthropic'?['claude-haiku-5-5','claude-sonnet-5-5']:['gemini-flash-latest','gemini-flash-lite-latest','gemini-2.5-flash','gemini-2.5-flash-lite']).map(m=>`<option value="${m}">`).join('')}</datalist></div>
+    <div class="field"><label>Proofread clippings</label><div class="seg sm" data-k="clipProof">${seg([[true,'On'],[false,'Off']],S.clipProof!==false)}</div></div>
+    <div class="hint">On: a second AI pass checks the text against the photo and fixes spelling, matras, nukta, punctuation, names and numbers (2 calls per clipping).</div>
     <div class="row" style="margin:4px 0 6px"><button class="btn sec" data-act="testai">Test key</button><span class="small muted" id="aiRes"></span></div></div>
   <div class="sect"><h4>Saving articles</h4>
     <div class="hint">Links are parsed with the free Jina Reader (r.jina.ai), falling back to public CORS proxies. A free Jina key lifts the rate limit.</div>
